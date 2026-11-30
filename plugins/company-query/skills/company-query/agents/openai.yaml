@@ -1,0 +1,15 @@
+interface:
+  display_name: "公司查询"
+  short_description: "查 Memova 的代码、Prompt 和生产版本，回答附依据。"
+  default_prompt: "用 $company-query 查一下：生产环境现在跑的是哪个版本？"
+
+policy:
+  allow_implicit_invocation: true
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "company-query"
+      description: "Memova company query MCP (read-only, company Microsoft login)."
+      transport: "streamable_http"
+      url: "https://REPLACE-WITH-MCP-HOST/mcp"

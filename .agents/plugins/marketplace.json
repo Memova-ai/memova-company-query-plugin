@@ -1,0 +1,20 @@
+{
+  "name": "memova-company-query-plugin",
+  "interface": {
+    "displayName": "Memova 公司查询"
+  },
+  "plugins": [
+    {
+      "name": "company-query",
+      "source": {
+        "source": "local",
+        "path": "./plugins/company-query"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

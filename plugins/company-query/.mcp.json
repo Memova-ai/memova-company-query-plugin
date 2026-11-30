@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "company-query": {
+      "type": "http",
+      "url": "https://REPLACE-WITH-MCP-HOST/mcp",
+      "note": "Memova company query MCP. Read-only access to GitHub, the Prompt backend and production versions; sign in with your company Microsoft account."
+    }
+  }
+}

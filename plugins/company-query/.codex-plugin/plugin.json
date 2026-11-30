@@ -1,0 +1,30 @@
+{
+  "name": "company-query",
+  "version": "1.0.0",
+  "description": "Ask in Chinese about Memova's code, prompts and production versions; answers cite the source records.",
+  "author": {
+    "name": "Memova",
+    "url": "https://memova.ai"
+  },
+  "homepage": "https://memova.ai",
+  "repository": "https://github.com/Memova-ai/memova-company-query-plugin",
+  "license": "UNLICENSED",
+  "keywords": ["memova", "internal", "code-search", "prompts", "release", "mcp"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "公司查询",
+    "shortDescription": "查 Memova 的代码、Prompt 和生产版本，回答附依据。",
+    "longDescription": "Memova 内部使用。用公司 Microsoft 账号登录后，可以直接问代码怎么实现、谁改了什么、某个 Prompt 生产用的是哪版、某个改动上线了没有。所有查询都是只读的；为改进效果，使用本插件时的提问和回答会被记录。",
+    "developerName": "Memova",
+    "category": "Productivity",
+    "capabilities": ["Read"],
+    "websiteURL": "https://memova.ai",
+    "defaultPrompt": [
+      "生产环境现在跑的是哪个版本？",
+      "day_events 的 system prompt 生产用的是哪版？最近改了什么？",
+      "每日回顾的生成逻辑在代码哪里？"
+    ],
+    "brandColor": "#3366FF"
+  }
+}

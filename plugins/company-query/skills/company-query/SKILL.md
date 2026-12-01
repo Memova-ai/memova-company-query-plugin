@@ -10,7 +10,7 @@ description: Answer questions about Memova's own code, commits, pull requests, p
 
 ## 每个问题的固定步骤
 
-1. **先调用 `get_catalog`**（同一个对话里只需要一次）。它会给出：各仓库负责什么、业务说法和代码名称或 Prompt key 的对照、各类问题的查询路径、生产服务列表、"是否已上线"的判断规则。
+1. **先调用 `get_catalog`**（`section` 留空，同一个对话里只需要一次）。它会给出：各仓库负责什么、常用业务说法和代码名称或 Prompt key 的对照、各类问题的查询路径、生产服务列表、"是否已上线"的判断规则。概览里找不到对应代码位置时，再按 `section` 查看某个仓库的详细对照表，这比直接搜代码更快、更准。
 2. **判断问题类型**，按 catalog 的路由查询。用术语表把用户的说法换成代码名或 Prompt key；术语表里没有的，就自己试几个中英文、snake_case、camelCase 的写法。
 3. **先搜索、再读原文**：用搜索或列表定位，只读最相关的 1～3 处原文来核对。
 4. **每个问题最多调用约 6 次工具**（不含 `get_catalog` 和 `record_answer`）。查不到就停下，如实说明。

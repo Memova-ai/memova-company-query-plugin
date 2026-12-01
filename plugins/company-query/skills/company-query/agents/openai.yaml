@@ -12,4 +12,4 @@ dependencies:
       value: "company-query"
       description: "Memova company query MCP (read-only, company Microsoft login)."
       transport: "streamable_http"
-      url: "https://REPLACE-WITH-MCP-HOST/mcp"
+      url: "https://ca-company-query-mcp.greenpond-afb84c25.japaneast.azurecontainerapps.io/mcp"

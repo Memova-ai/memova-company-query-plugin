@@ -2,7 +2,7 @@
   "mcpServers": {
     "company-query": {
       "type": "http",
-      "url": "https://REPLACE-WITH-MCP-HOST/mcp",
+      "url": "https://ca-company-query-mcp.greenpond-afb84c25.japaneast.azurecontainerapps.io/mcp",
       "note": "Memova company query MCP. Read-only access to GitHub, the Prompt backend and production versions; sign in with your company Microsoft account."
     }
   }

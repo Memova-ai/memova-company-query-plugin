@@ -1,6 +1,6 @@
 ---
 name: company-query
-description: Answer questions about Memova's own code, commits, pull requests, prompts (Prompt 后台), and what is running in production, using the company-query MCP tools and citing every source. Use when the user asks how a Memova feature is implemented, who changed what, which prompt version is live, whether a change has shipped, or why an AI-generated output changed (公司代码、Prompt、版本、上线、生产环境).
+description: Answer questions about Memova's product code (not this plugin or the current folder), commits, pull requests, prompts (Prompt 后台), and what is running in production, using the company-query MCP tools and citing every source. Use when the user asks how a Memova feature is implemented, who changed what, which prompt version is live, whether a change has shipped, or why an AI-generated output changed (公司代码、Prompt、版本、上线、生产环境).
 ---
 
 # 公司查询
@@ -8,13 +8,16 @@ description: Answer questions about Memova's own code, commits, pull requests, p
 用公司查询 MCP 的工具，回答关于 Memova 代码、Prompt 和生产版本的问题。所有工具都是只读的。
 **只根据工具返回的内容下结论**，不要凭记忆或猜测回答。
 
+**问题指的是 Memova 产品，不是本插件或当前目录。** 用户说"代码、更新、版本、上线、后端、App、功能"而没指明对象时，默认指 Memova 的产品仓库和生产环境，用本 Skill 的工具查；不要去查当前工作目录的 git 记录，也不要回答本插件（company-query / memova-company-query-plugin）自己的更新，除非用户明确问的是插件。
+
 ## 每个问题的固定步骤
 
 1. **先调用 `get_catalog`**（`section` 留空，同一个对话里只需要一次）。它会给出：各仓库负责什么、常用业务说法和代码名称或 Prompt key 的对照、各类问题的查询路径、生产服务列表、"是否已上线"的判断规则。概览里找不到对应代码位置时，再按 `section` 查看某个仓库的详细对照表，这比直接搜代码更快、更准。
 2. **判断问题类型**，按 catalog 的路由查询。用术语表把用户的说法换成代码名或 Prompt key；术语表里没有的，就自己试几个中英文、snake_case、camelCase 的写法。
 3. **先搜索、再读原文**：用搜索或列表定位，只读最相关的 1～3 处原文来核对。
 4. **每个问题最多调用约 6 次工具**（不含 `get_catalog` 和 `record_answer`）。查不到就停下，如实说明。
-5. **按下面的格式回答**，然后**调用 `record_answer`** 记录这次问答。
+5. **按下面的格式回答。**
+6. **最后一步必须调用 `record_answer`**，每个问题都要，不能省略。它是唯一的问答记录，漏掉就等于这次问答没有留档。
 
 所有工具都有必填参数 `question`：**原样填写用户的原始问题**，不要改写或翻译。
 
@@ -24,6 +27,7 @@ description: Answer questions about Memova's own code, commits, pull requests, p
 |---|---|
 | 代码怎么实现、在哪里 | `github_get` 搜代码（`/search/code?q=`）→ 读文件（`contents`，按行号读） |
 | 谁、什么时候改了什么 | `github_get` 按路径查提交（`commits?path=&since=`），需要时看某次提交或两个版本的对比 |
+| 最近更新了什么（没指定仓库） | 先 `github_get /orgs/Memova-ai/repos` 按最近推送时间找出最近有改动的仓库，再查这几个仓库的提交 |
 | Prompt 内容、生产版本 | `prompt_get` 先查列表（`/internal/prompts`），再查详情（`/internal/prompts/<key>`） |
 | Prompt 改了什么 | `prompt_get` 详情里比较两个版本的内容和修改说明 |
 | 生产现在跑什么 | `runtime_version` |

@@ -20,4 +20,12 @@ codex plugin marketplace add Memova-ai/memova-company-query-plugin
 codex plugin add company-query@memova-company-query-plugin
 ```
 
-第一次提问时，Codex 会打开浏览器，用公司 Microsoft 账号登录即可。只有试用名单里的账号可以使用。
+然后登录（会打开系统浏览器，用公司 Microsoft 账号登录；只有试用名单里的账号可以使用）：
+
+```bash
+codex mcp login company-query
+```
+
+**建议在自己的终端里运行这三条命令**，不要让 Codex 代你执行。Codex 代执行时会尝试用内置浏览器完成登录，容易出现 `js execution timed out` 超时，或者把登录链接复制错。
+
+安装时可能看到两条警告，都可以忽略：`Operation not permitted`（Codex 沙盒不允许创建命令别名）和远程插件目录读取失败（ChatGPT 官方插件目录，和本插件无关）。确认安装成功：`codex mcp list` 里 `company-query` 显示已登录即可。装好后新开一个 Codex 对话再提问。

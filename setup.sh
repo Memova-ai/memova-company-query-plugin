@@ -34,6 +34,18 @@ codex plugin add "$PLUGIN@$MKT" >/dev/null 2>&1 || fail "安装插件失败，�
 ok "插件已安装为最新版"
 codex mcp list 2>/dev/null | awk -v s="$SERVER" '$1==s' | grep -q . || fail "插件装好了，但没看到 $SERVER 服务。请把这个窗口截图发给管理员。"
 
+# 登录凭证改存为文件（~/.codex/.credentials.json），不用 macOS 钥匙串。
+# 远程操控的 Mac 上，Codex 读不到钥匙串里的凭证，会表现为「登录成功但对话里没有工具」。
+CFG="${CODEX_HOME:-$HOME/.codex}/config.toml"
+mkdir -p "$(dirname "$CFG")"; touch "$CFG"
+if grep -qE '^[[:space:]]*mcp_oauth_credentials_store[[:space:]]*=' "$CFG"; then
+  sed -i.bak -E 's/^[[:space:]]*mcp_oauth_credentials_store[[:space:]]*=.*/mcp_oauth_credentials_store = "file"/' "$CFG"
+else
+  cp "$CFG" "$CFG.bak"
+  { printf 'mcp_oauth_credentials_store = "file"\n'; cat "$CFG.bak"; } > "$CFG"
+fi
+ok "登录凭证改为文件保存（原配置备份在 config.toml.bak）"
+
 say "3/4 公司账号登录"
 echo "  马上会打开浏览器：请用你的 @memova.ai 公司邮箱登录，30 分钟内完成。"
 echo "  如果弹出「允许读取基本资料」，点「接受」。"

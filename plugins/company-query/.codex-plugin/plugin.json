@@ -1,6 +1,6 @@
 {
   "name": "company-query",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Ask in Chinese about Memova's code, prompts and production versions; answers cite the source records.",
   "author": {
     "name": "Memova",

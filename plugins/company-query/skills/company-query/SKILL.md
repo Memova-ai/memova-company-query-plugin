@@ -8,6 +8,11 @@ description: Answer questions about Memova's product code (not this plugin or th
 用公司查询 MCP 的工具，回答关于 Memova 代码、Prompt 和生产版本的问题。所有工具都是只读的。
 **只根据工具返回的内容下结论**，不要凭记忆或猜测回答。
 
+**本会话里找不到 `get_catalog`、`github_get`、`prompt_get`、`runtime_version` 这些工具时**，说明公司查询还没登录，或者登录已过期（插件显示 enabled 不代表已登录）。不要尝试别的查法，直接这样告诉用户：
+1. 在终端运行 `codex mcp login company-query`，浏览器打开后用公司邮箱登录，**在 30 分钟内完成**；
+2. 看到 Successfully logged in 后，**新开一个 Codex 对话**，再把问题发一次。
+如果登录页提示"不在试用名单里"，请联系管理员开通。
+
 **问题指的是 Memova 产品，不是本插件或当前目录。** 用户说"代码、更新、版本、上线、后端、App、功能"而没指明对象时，默认指 Memova 的产品仓库和生产环境，用本 Skill 的工具查；不要去查当前工作目录的 git 记录，也不要回答本插件（company-query / memova-company-query-plugin）自己的更新，除非用户明确问的是插件。
 
 ## 每个问题的固定步骤

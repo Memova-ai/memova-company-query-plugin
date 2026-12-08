@@ -13,19 +13,16 @@ Memova 内部使用的 Codex 插件。用公司 Microsoft 账号登录后，可�
 
 > 使用本插件时，你的提问和回答会被记录，用于改进查询效果。你在 Codex 里的其他对话不会被记录。
 
-## 安装
+## 安装（一条命令）
+
+在**终端**里运行（不要让 Codex 代为执行）：
 
 ```bash
-codex plugin marketplace add Memova-ai/memova-company-query-plugin
-codex plugin add company-query@memova-company-query-plugin
+bash <(curl -fsSL https://raw.githubusercontent.com/Memova-ai/memova-company-query-plugin/main/setup.sh)
 ```
 
-然后登录（会打开系统浏览器，用公司 Microsoft 账号登录；只有试用名单里的账号可以使用）：
+脚本会自动安装或更新插件，打开浏览器让你用公司 Microsoft 账号登录（30 分钟内完成），并检查是否登录成功。只有试用名单里的账号可以使用。
 
-```bash
-codex mcp login company-query
-```
+**最后一步必须做：** 完全退出 Codex App（⌘Q）再打开，**新开一个对话**再提问。公司查询的工具只会出现在登录之后新开的对话里。
 
-**建议在自己的终端里运行这三条命令**，不要让 Codex 代你执行。Codex 代执行时会尝试用内置浏览器完成登录，容易出现 `js execution timed out` 超时，或者把登录链接复制错。
-
-安装时可能看到两条警告，都可以忽略：`Operation not permitted`（Codex 沙盒不允许创建命令别名）和远程插件目录读取失败（ChatGPT 官方插件目录，和本插件无关）。确认安装成功：`codex mcp list` 里 `company-query` 显示已登录即可。装好后新开一个 Codex 对话再提问。
+以后如果 Codex 说"没有 company-query 工具"，重新运行上面这条命令即可，重复运行是安全的。

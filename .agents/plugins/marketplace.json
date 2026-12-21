@@ -1,11 +1,11 @@
 {
-  "name": "memova-company-query-plugin",
+  "name": "memova-company-query-preview",
   "interface": {
-    "displayName": "Memova 公司查询"
+    "displayName": "Memova 公司查询 2.0 测试版"
   },
   "plugins": [
     {
-      "name": "company-query",
+      "name": "company-query-preview",
       "source": {
         "source": "local",
         "path": "./plugins/company-query"

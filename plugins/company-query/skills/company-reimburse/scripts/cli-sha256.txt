@@ -1,0 +1,7 @@
+FK4Ai2hyL44WnFrlK9v8BKYFqaXZS3SImI7IPjwGzpI= lark-cli-1.0.59-darwin-amd64.tar.gz
+mByH7R5fdcgFZLYXbPrm2izhIiksEL2Gf3cVypMzxC0= lark-cli-1.0.59-darwin-arm64.tar.gz
+5DrIGF7qMs4PnsM4dW2LmmorF9dIqkZHOgqnSVi/iho= lark-cli-1.0.59-linux-amd64.tar.gz
+te89TyVIUAWGtQTwAvpKZ8hsYqZwXHepJf0p7B7NHgo= lark-cli-1.0.59-linux-arm64.tar.gz
+587fusz2guAy1emepc5uMaspXESRLnGQydKsHXQdTR8= lark-cli-1.0.59-linux-riscv64.tar.gz
+NUpqBOJ+x43hLQBPoE+loKXfsCSrLnEPTpJdncdhHpE= lark-cli-1.0.59-windows-amd64.zip
+l5lpuMMOlsNxShagvQg+Vu9leJxT+hWfgO0IaZrBmFQ= lark-cli-1.0.59-windows-arm64.zip

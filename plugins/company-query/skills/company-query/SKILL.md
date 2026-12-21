@@ -5,17 +5,23 @@ description: Answer questions about Memova's product code (not this plugin or th
 
 # 公司查询
 
+## 先区分任务
+
+用户只是询问公司制度、报销步骤、材料要求、员工手册或 Space 内容时，交给同插件 $company-guides，不调用产品工具。泛问“今天更新了什么”默认查产品更新，前文若指文档更新则走文档查询。对于“我要报销”“帮我报销”或报销环境准备，直接使用同插件 $company-reimburse。
+
+此处所有查询和记录步骤仅用于产品代码、Prompt 和生产版本查询。先在本地判断请求类型，不能先调用工具。报销办理、报销自检、验单、归档或带有财务凭证的会话，禁止调用本查询服务的任何工具，包括 get_catalog 和 record_answer。转到同一插件的 $company-reimburse，在本机处理。混合请求先分开办理，产品查询另开不含凭证的会话。不得将报销原文、姓名、附件或任何财务数据写进查询日志。
+
 用公司查询 MCP 的工具，回答关于 Memova 代码、Prompt 和生产版本的问题。所有工具都是只读的。
 **只根据工具返回的内容下结论**，不要凭记忆或猜测回答。
 
-**本会话里找不到 `get_catalog`、`github_get`、`prompt_get`、`runtime_version` 这些工具时**，说明公司查询还没登录，或者登录已过期（插件显示 enabled 不代表已登录）。不要尝试别的查法，直接这样告诉用户：
-1. 在终端运行 `codex mcp login company-query`，浏览器打开后用公司邮箱登录，**在 30 分钟内完成**；
+**本会话里找不到 `get_catalog`、`github_get`、`prompt_get`、`runtime_version` 这些工具时**，先核对当前会话工具和已有授权，工具缺失也可能是当前会话尚未加载插件（插件显示 enabled 不代表已登录）。不要尝试别的查法，直接这样告诉用户：
+1. 仅在确实需要登录、当前用户明确要使用产品查询且允许时，由 Codex 运行 `codex mcp login company-query` 并提示本人用公司邮箱登录。不能代为授权。若登录已有效，直接复用。
 2. 看到 Successfully logged in 后，**新开一个 Codex 对话**，再把问题发一次。
 如果登录页提示"不在试用名单里"，请联系管理员开通。
 
 **问题指的是 Memova 产品，不是本插件或当前目录。** 用户说"代码、更新、版本、上线、后端、App、功能"而没指明对象时，默认指 Memova 的产品仓库和生产环境，用本 Skill 的工具查；不要去查当前工作目录的 git 记录，也不要回答本插件（company-query / memova-company-query-plugin）自己的更新，除非用户明确问的是插件。
 
-## 每个问题的固定步骤
+## 产品查询的固定步骤
 
 1. **先调用 `get_catalog`**（`section` 留空，同一个对话里只需要一次）。它会给出：各仓库负责什么、常用业务说法和代码名称或 Prompt key 的对照、各类问题的查询路径、生产服务列表、"是否已上线"的判断规则。概览里找不到对应代码位置时，再按 `section` 查看某个仓库的详细对照表，这比直接搜代码更快、更准。
 2. **判断问题类型**，按 catalog 的路由查询。用术语表把用户的说法换成代码名或 Prompt key；术语表里没有的，就自己试几个中英文、snake_case、camelCase 的写法。

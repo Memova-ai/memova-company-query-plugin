@@ -1,0 +1,4 @@
+interface:
+  display_name: "员工报销（后台版）"
+  short_description: "发送本人报销附件，后台核对材料和重复记录，确认后办理飞书报销"
+  default_prompt: "用 $company-reimburse 帮我办理这些附件的报销。"

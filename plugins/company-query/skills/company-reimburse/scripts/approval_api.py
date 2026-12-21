@@ -1,0 +1,95 @@
+"""Background-only Feishu approval preparation. No live create/submit operation here."""
+import json
+import re
+import subprocess
+import cli_path
+import uuid
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+import form
+
+class Stop(Exception):
+    pass
+
+def require(condition,message):
+    if not condition:
+        raise Stop(message)
+
+def encode(value):
+    return json.dumps(value,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+
+def call(*args, data=None, dry=False, cwd=None, timeout=45):
+    cmd=[cli_path.executable(),*args,"--json"]
+    if data is not None:
+        cmd.extend(["--data","-"])
+    if dry:
+        cmd.append("--dry-run")
+    result=subprocess.run(cmd,cwd=cwd,input=encode(data).encode() if data is not None else None,
+                          capture_output=True,timeout=timeout)
+    raw=(result.stdout or result.stderr).decode("utf-8","replace")
+    try:
+        out=json.loads(raw[raw.index("{"):])
+    except ValueError:
+        raise Stop("CLI 未返回可核实的响应") from None
+    if result.returncode or out.get("ok") is False or out.get("error"):
+        err=encode(out.get("error",out))
+        hints=re.findall(r'approval:[a-z_.:]+|\b[0-9]{5,9}\b',err)
+        raise Stop("飞书接口未通过 "+str(args[2])+" "+" ".join(dict.fromkeys(hints)))
+    return out if dry else out["data"]
+
+def identity():
+    user=call("api","GET","/open-apis/authen/v1/user_info","--as","user")
+    require(user["open_id"].startswith("ou_") and user["tenant_key"] and user["name"],"本人身份未核实")
+    return user
+
+def upload(path):
+    path=Path(path)
+    require(path.is_absolute() and path.is_file() and not path.is_symlink() and
+            path.suffix.lower() in (".pdf",".png",".jpg",".jpeg",".heic") and
+            0<path.stat().st_size<=50*1024*1024 and not any(ord(c)<32 for c in path.name),"附件路径或大小有误")
+    result=call("api","POST","/open-apis/approval/v4/files/upload","--as","bot",
+                "--file","file=./"+path.name, data=dict(name=path.name,type="attachment"),
+                cwd=path.parent,timeout=120)
+    details=result.get("urls_detail",[])
+    require(len(details)==1 and not details[0].get("message"),"附件返回不完整")
+    code=details[0]["code"]
+    require(isinstance(code,str) and re.fullmatch(r"[0-9a-fA-F-]{36}",code),"未取得附件 code")
+    return code
+
+def payload(definition,uid,category,reason,lines,codes):
+    form.inspect(definition)
+    rows=definition["form"]
+    byname={x["name"]:x for x in (json.loads(rows) if isinstance(rows,str) else rows)}
+    require(uid.startswith("ou_") and reason.strip() and lines and len(set(codes))==len(codes)>=3,
+            "本人、事由、明细或附件不完整")
+    def field(row,**kwargs):
+        return dict(id=row["id"],type=row["type"],**kwargs)
+    cat=byname["报销类别"]
+    selected=[o["value"] for o in cat["option"] if o["text"]==category]
+    require(len(selected)==1,"类别不唯一")
+    details=byname["报销明细"]
+    children={i["name"]:i for i in details["children"]}
+    values=[]
+    for row in lines:
+        require(row["content"].strip() and re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?",row["cny"]) and Decimal(row["cny"])>0,"明细不合规")
+        day=date.fromisoformat(row["date"]).isoformat()
+        values.append([field(children["报销内容"],value=row["content"]),
+            field(children["费用发生日期"],value=day+"T00:00:00+08:00"),
+            field(children["报销金额"],value=float(row["cny"]),currency="CNY")])
+    return {"approval_code":form.CODE,"form":encode([field(cat,value=selected[0]),
+        field(byname["报销事由"],value=reason),field(details,value=values),
+        field(byname["收款人"],open_ids=[uid]),
+        field(byname["附件（相关发票必须上传）"],value=codes)])}
+
+def preview(body,uid):
+    return call("api","POST","/open-apis/approval/v4/instances/preview","--as","bot",
+                "--params",encode({"user_id_type":"open_id"}),data=dict(body,user_id=uid))
+
+def simulate(body,uid,key):
+    request=dict(body,uuid=str(uuid.UUID(key)))
+    out=call("approval","instances","create","--as","user",data=request,dry=True)
+    require(out.get("as")=="user" and out.get("userOpenId")==uid and len(out["api"])==1 and
+            out["api"][0]["body"]==request and out["api"][0]["url"]=="/open-apis/approval/v4/instances/initiate",
+            "用户身份或创建请求模拟未通过")
+    return request

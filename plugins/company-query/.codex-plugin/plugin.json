@@ -1,7 +1,7 @@
 {
-  "name": "company-query",
-  "version": "1.0.2",
-  "description": "Ask in Chinese about Memova's code, prompts and production versions; answers cite the source records.",
+  "name": "company-query-preview",
+  "version": "2.0.0-beta.2",
+  "description": "查询产品、制度与授权文档，或单独办理本人报销。",
   "author": {
     "name": "Memova",
     "url": "https://memova.ai"
@@ -9,21 +9,27 @@
   "homepage": "https://memova.ai",
   "repository": "https://github.com/Memova-ai/memova-company-query-plugin",
   "license": "UNLICENSED",
-  "keywords": ["memova", "internal", "code-search", "prompts", "release", "mcp"],
+  "keywords": [
+    "memova",
+    "internal",
+    "code-search",
+    "prompts",
+    "release",
+    "mcp"
+  ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
-    "displayName": "公司查询",
-    "shortDescription": "查 Memova 的代码、Prompt 和生产版本，回答附依据。",
-    "longDescription": "Memova 内部使用。用公司 Microsoft 账号登录后，可以直接问代码怎么实现、谁改了什么、某个 Prompt 生产用的是哪版、某个改动上线了没有。所有查询都是只读的；为改进效果，使用本插件时的提问和回答会被记录。",
+    "displayName": "公司查询 2.0 测试版",
+    "shortDescription": "查产品和公司制度，或发送附件办理本人报销",
+    "longDescription": "产品查询使用原公司查询服务，记录产品问答。管理知识和 Space 按登录账号权限读取。本人报销走独立的飞书流程，凭证不进入产品或知识查询。",
     "developerName": "Memova",
     "category": "Productivity",
-    "capabilities": ["Read"],
     "websiteURL": "https://memova.ai",
     "defaultPrompt": [
-      "生产环境现在跑的是哪个版本？",
-      "day_events 的 system prompt 生产用的是哪版？最近改了什么？",
-      "每日回顾的生成逻辑在代码哪里？"
+      "员工报销的流程是什么？",
+      "今天产品更新了什么？",
+      "我要报销。"
     ],
     "brandColor": "#3366FF"
   }

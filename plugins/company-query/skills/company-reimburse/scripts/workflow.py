@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 import approval_api as api
 import form
 import preflight
+import finance_archive
 from approval_api import require, Stop
 
 from company_policy import POLICY
@@ -94,7 +95,10 @@ def submit_confirmed(m,user,definition,folder,confirmation):
             "表单、本人、材料或预览指纹已变化，停止提交")
     current=api.preview(body,user["open_id"])["preview_nodes"]
     require(receipt["nodes"]==digest(current),"审批路径已变化，请重新预览")
-    require(api.identity()["open_id"]==user["open_id"],"身份发生变化")
+    current_user=api.identity()
+    require(current_user["open_id"]==user["open_id"] and current_user["tenant_key"]==user["tenant_key"],"身份发生变化")
+    finance_archive.require_stage(tenant=user["tenant_key"],applicant=user["open_id"],
+        definition=form.CODE,request_id=key,confirmation=confirmation,hashes=tuple(sorted(files)))
     exclusive(folder/(key+".attempt"),dict(timestamp=time.time()))
     try:
         created=api.call("approval","instances","create","--as","user","--yes",data=request)
@@ -114,6 +118,8 @@ def main():
     require(folder.is_absolute() and folder.is_dir() and not folder.is_symlink() and
             folder.stat().st_uid==os.getuid() and not folder.stat().st_mode & 0o077,
             "需本人专有的私有任务目录，权限为 700")
+    if args.action=="submit-confirmed" and not finance_archive.capabilities()["can_submit"]:
+        raise Stop("财务归档服务尚未接通，本次未提交。无需更换 SharePoint 账号。")
     m=json.load(sys.stdin)
     # A direct invocation must not bypass the same first-run identity checks.
     import doctor

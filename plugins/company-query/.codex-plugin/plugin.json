@@ -1,7 +1,7 @@
 {
   "name": "company-query-preview",
-  "version": "2.0.0-beta.2",
-  "description": "查询产品、制度与授权文档，或单独办理本人报销。",
+  "version": "2.0.0-beta.3",
+  "description": "产品查询、授权知识查询与本人报销预览。",
   "author": {
     "name": "Memova",
     "url": "https://memova.ai"
@@ -21,8 +21,8 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "公司查询 2.0 测试版",
-    "shortDescription": "查产品和公司制度，或发送附件办理本人报销",
-    "longDescription": "产品查询使用原公司查询服务，记录产品问答。管理知识和 Space 按登录账号权限读取。本人报销走独立的飞书流程，凭证不进入产品或知识查询。",
+    "shortDescription": "查询产品和已授权的制度文档，核对本人凭证并预览飞书报销",
+    "longDescription": "产品查询使用原有服务。员工文档须由来源验证个人权限。测试版支持材料核对、查重和按需预览。个人 SharePoint 查询与财务归档待后台接通，暂不发起正式审批。",
     "developerName": "Memova",
     "category": "Productivity",
     "websiteURL": "https://memova.ai",

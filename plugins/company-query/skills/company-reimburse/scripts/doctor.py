@@ -13,7 +13,7 @@ import compat
 SCOPES=("approval:approval:read","approval:instance:read","approval:instance:write")
 # Identifies the application used in the verified deployment, not a credential.
 from company_policy import POLICY
-FILES=("scripts/finance_archive.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
+FILES=("scripts/readback.py","scripts/finance_archive.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
        "scripts/approval_api.py","scripts/history.py","references/submit.md",
        "references/check.md","references/evidence.md","references/setup.md")
 class Issue(Exception):

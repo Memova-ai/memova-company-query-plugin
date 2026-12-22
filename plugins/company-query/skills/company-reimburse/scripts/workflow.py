@@ -13,6 +13,8 @@ import approval_api as api
 import form
 import preflight
 import finance_archive
+import history
+import readback
 from approval_api import require, Stop
 
 from company_policy import POLICY
@@ -60,12 +62,32 @@ def exclusive(path,data):
         stream.flush()
         os.fsync(stream.fileno())
 
+def history_state():
+    # Never transmit history to the finance process. Block if any entry has changed.
+    token=None
+    seen=set()
+    entries={}
+    while True:
+        data=history.page(token)
+        require(isinstance(data["instances"],list) and type(data["has_more"]) is bool,"历史未核实")
+        for item in data["instances"]:
+            require(item["definition_code"]==form.CODE and item["definition_name"]==form.NAME
+                    and item["instance_code"] and item["instance_code"] not in entries,"历史分页不稳定")
+            entries[item["instance_code"]]=item["instance_status"]
+        if not data["has_more"]:
+            return digest(entries)
+        token=data["page_token"]
+        require(token and token not in seen,"历史分页异常")
+        seen.add(token)
+
 def prepare(m,user,definition,folder):
     lines,files,key=validate(m,user)
     receipt=folder/(key+".json")
     require(not receipt.exists() and not (folder/(key+".attempt")).exists(),"已有预览或尝试记录，请先查单")
     # Reject a bad category or schema before transmitting bytes.
     api.payload(definition,user["open_id"],m["category"],m["reason"],lines,list(files))
+    routing=finance_archive.plan(key,user,files)
+    prior=history_state()
     codes=[]
     for sha,(path,role) in files.items():
         require(preflight.digest(path)==sha,"上传前原件已变更")
@@ -77,43 +99,102 @@ def prepare(m,user,definition,folder):
     require(isinstance(nodes,list) and nodes and all(isinstance(n,dict) and n.get("node_id")
             and not n.get("is_approver_type_free") and not n.get("has_cc_type_free") for n in nodes),
             "需检查审批或抄送节点")
-    stamp=digest([m,request,list(files),user["tenant_key"]])
-    exclusive(receipt,dict(stamp=stamp,codes=codes,created=time.time(),nodes=digest(nodes)))
+    created=time.time()
+    stamp=digest([m,request,list(files),user["tenant_key"],routing,prior,created,digest(nodes)])
+    exclusive(receipt,dict(stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
     return dict(stage="仅预览，未提交",nodes=len(nodes),attachments=len(files),
-                cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp)
+                cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,archive_plan=routing)
 
-def submit_confirmed(m,user,definition,folder,confirmation):
+def build_claim(m,user,definition,folder,confirmation,resuming=False):
     lines,files,key=validate(m,user)
     path=folder/(key+".json")
-    require(confirmation and path.is_file() and not path.is_symlink() and
-            not (folder/(key+".attempt")).exists(),"无有效预览或已经尝试，请查单")
+    require(path.is_file() and not path.is_symlink(),"无有效预览，请先查单")
     receipt=json.loads(path.read_text())
-    require(0<=time.time()-receipt["created"]<=1800 and len(files)==len(receipt["codes"]),"预览过期或附件不符")
+    require(len(files)==len(receipt["codes"]),"附件不符")
     body=api.payload(definition,user["open_id"],m["category"],m["reason"],lines,receipt["codes"])
     request=api.simulate(body,user["open_id"],key)
-    require(confirmation==receipt["stamp"]==digest([m,request,list(files),user["tenant_key"]]),
-            "表单、本人、材料或预览指纹已变化，停止提交")
-    current=api.preview(body,user["open_id"])["preview_nodes"]
-    require(receipt["nodes"]==digest(current),"审批路径已变化，请重新预览")
-    current_user=api.identity()
-    require(current_user["open_id"]==user["open_id"] and current_user["tenant_key"]==user["tenant_key"],"身份发生变化")
-    finance_archive.require_stage(tenant=user["tenant_key"],applicant=user["open_id"],
-        definition=form.CODE,request_id=key,confirmation=confirmation,hashes=tuple(sorted(files)))
-    exclusive(folder/(key+".attempt"),dict(timestamp=time.time()))
+    stamp=digest([m,request,list(files),user["tenant_key"],finance_archive.plan(key,user,files),
+                  receipt["history"],receipt["created"],receipt["nodes"]])
+    require(stamp==receipt["stamp"] and (resuming or confirmation==stamp),"预览、材料或身份已变更")
+    if not resuming:
+        require(not (folder/(key+".attempt")).exists(),"已尝试，仅可核单续办")
+        require(0<=time.time()-receipt["created"]<=1800,"预览过期")
+        require(receipt["nodes"]==digest(api.preview(body,user["open_id"])["preview_nodes"]),"审批路径变化")
+    return finance_archive.manifest(key,user,files,stamp,request,receipt["created"]),files,receipt
+
+def same_user(user):
+    now=api.identity()
+    require(all(now[k]==user[k] for k in ("open_id","tenant_key","name")),"账号已变更，停止")
+
+def finish(folder,claim,instance):
+    key=claim["request_id"]
+    done=folder/(key+".archived")
+    if done.exists():
+        record=json.loads(done.read_text())
+        require(record==dict(instance=instance,stamp=claim["confirmation"]),"已归档记录不符")
+        return dict(stage="此前已核实归档，未重新提交",instance=instance)
     try:
-        created=api.call("approval","instances","create","--as","user","--yes",data=request)
+        require(readback.check_instance(claim,instance) is True,"待核单")
+    except Exception:
+        return dict(stage="已有单号，验单待核实，禁止重提",instance=instance,pending=True)
+    try:
+        finance_archive.finalize(claim,instance)
+        exclusive(done,dict(instance=instance,stamp=claim["confirmation"]))
+    except Exception:
+        return dict(stage="已验单，归档待续办，禁止重提",instance=instance,pending=True)
+    return dict(stage="已发起并验单，财务归档完成",instance=instance,
+                attachments=len(claim["files"]),destination=claim["routing"]["destination"])
+
+def submit_confirmed(m,user,definition,folder,confirmation):
+    claim,files,receipt=build_claim(m,user,definition,folder,confirmation)
+    key=claim["request_id"]
+    same_user(user)
+    require(history_state()==receipt["history"],"本人历史已变化，复核查重后重新预览")
+    finance_archive.require_stage(claim,files)
+    require(0<=time.time()-receipt["created"]<=1800,"暂存后预览过期，未提交")
+    require(history_state()==receipt["history"],"暂存后历史变化，未提交")
+    same_user(user)
+    finance_archive.reserve(claim)
+    exclusive(folder/(key+".attempt"),dict(timestamp=time.time(),stamp=confirmation))
+    try:
+        same_user(user)
+        created=api.call("approval","instances","create","--as","user","--yes",data=claim["request"])
         instance=created["instance_code"]
         require(isinstance(instance,str) and instance.strip(),"缺单号")
     except Exception:
         raise Stop("未得到明确提交结果，保留尝试记录，先查本人已发起，禁止重提") from None
-    return dict(stage="已发起，待独立验单",instance=instance)
+    try:
+        exclusive(folder/(key+".instance"),dict(instance=instance))
+    except Exception:
+        return dict(stage="已发起，单号记录失败，按单号续办，禁止重提",instance=instance,pending=True)
+    return finish(folder,claim,instance)
+
+def resume(m,user,definition,folder,instance=None):
+    claim,_,_=build_claim(m,user,definition,folder,None,True)
+    key=claim["request_id"]
+    attempt=folder/(key+".attempt")
+    require(attempt.is_file() and not attempt.is_symlink() and
+            json.loads(attempt.read_text())["stamp"]==claim["confirmation"],"无本单尝试记录，仅可查单")
+    path=folder/(key+".instance")
+    same_user(user)
+    if path.exists():
+        known=json.loads(path.read_text())["instance"]
+        require(not instance or instance==known,"单号与本单不符")
+        instance=known
+    else:
+        require(instance,"先从本人已发起记录找回单号，禁止重提")
+        require(readback.check_instance(claim,instance) is True,"找回的单号未通过核验")
+        exclusive(path,dict(instance=instance))
+    return finish(folder,claim,instance)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=["preview","submit-confirmed"])
+    parser.add_argument("action",choices=["preview","submit-confirmed","resume"])
     parser.add_argument("--job",type=Path,required=True)
     parser.add_argument("--confirmation")
+    parser.add_argument("--instance")
     args=parser.parse_args()
+    require(not args.instance or args.action=="resume","仅续办可指定单号")
     folder=args.job
     require(folder.is_absolute() and folder.is_dir() and not folder.is_symlink() and
             folder.stat().st_uid==os.getuid() and not folder.stat().st_mode & 0o077,
@@ -131,9 +212,12 @@ def main():
     require(hashlib.sha256(user["tenant_key"].encode()).hexdigest()==POLICY["tenant_sha256"],"组织不符")
     if args.action=="preview":
         result=prepare(m,user,definition,folder)
+    elif args.action=="resume":
+        result=resume(m,user,definition,folder,args.instance)
     else:
         result=submit_confirmed(m,user,definition,folder,args.confirmation)
     print(api.encode(result))
+    if result.get("pending"): sys.exit(4)
 
 if __name__=="__main__":
     try:

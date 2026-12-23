@@ -1,6 +1,6 @@
 # 公司查询 2.0 测试版
 
-本分支为 `preview-v2`，版本为 `2.0.0-beta.5`。正式版继续从 [main](https://github.com/Memova-ai/memova-company-query-plugin/tree/main) 安装。两个版本有各自的市场标识和插件名称。
+本分支为 `preview-v2`，版本为 `2.0.0-beta.6`。正式版继续从 [main](https://github.com/Memova-ai/memova-company-query-plugin/tree/main) 安装。两个版本有各自的市场标识和插件名称。
 
 ## 把这句话发给 Codex
 
@@ -24,7 +24,7 @@ codex plugin list --marketplace memova-company-query-preview --json
 | 报销流程是什么？ | 仅从已授权管理知识、本人可用的公司 Space 引用资料，说明来源缺口。 |
 | 帮我查 SharePoint 里的文档 | 本人委托查询尚未接通，当前不会调用共享连接或要求换号。 |
 | 检查员工报销环境，只检查 | 仅查本地组件及飞书可用性，不安装、不上传。 |
-| 我要报销 | 准备环境并核对本人凭证。查重后上传飞书，在对话中显示预览，收到本人确认后提交并验单。 |
+| 我要报销 | 准备环境并核对本人凭证。查重后给上传副本分类命名。逐份从飞书下载核对文件名、格式与内容，表单和审批路径准备好后在对话中预览，收到本人确认后提交并验单。 |
 
 测试版不读取、切换或断开其他业务的 SharePoint 账号。申请人与收款人取自飞书本人。报销仅需公司配置及本人飞书登录，原件保留。申请只发起一次，返回结果未知时只查单。
 

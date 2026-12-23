@@ -8,6 +8,8 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 import form
+import attachments
+import hashlib
 
 class Stop(Exception):
     pass
@@ -48,13 +50,24 @@ def upload(path):
     require(path.is_absolute() and path.is_file() and not path.is_symlink() and
             path.suffix.lower() in (".pdf",".png",".jpg",".jpeg",".heic") and
             0<path.stat().st_size<=50*1024*1024 and not any(ord(c)<32 for c in path.name),"附件路径或大小有误")
-    result=call("api","POST","/open-apis/approval/v4/files/upload","--as","bot",
-                "--file","file=./"+path.name, data=dict(name=path.name,type="attachment"),
-                cwd=path.parent,timeout=120)
+    args=("api","POST","/open-apis/approval/v4/files/upload","--as","bot","--file","file=./"+path.name)
+    fields=dict(name=path.name,type="attachment")
+    trial=call(*args,data=fields,cwd=path.parent,dry=True)
+    body=trial["data"]["api"][0]["body"]
+    require(trial["dry_run"] is True and trial["identity"]=="bot" and
+            body["file"]["path"]=="./"+path.name and body["form_fields"]==fields,
+            "文件名预检失败，停止上传")
+    sha=hashlib.sha256(path.read_bytes()).hexdigest()
+    result=call(*args,data=fields,cwd=path.parent,timeout=120)
     details=result.get("urls_detail",[])
     require(len(details)==1 and not details[0].get("message"),"附件返回不完整")
     code=details[0]["code"]
     require(isinstance(code,str) and re.fullmatch(r"[0-9a-fA-F-]{36}",code),"未取得附件 code")
+    try:
+        actual=attachments.download(details[0]["url"],upload=True)
+        require(actual==(path.name,sha),"文件名或内容不符")
+    except Exception:
+        raise Stop("飞书附件下载、文件名、后缀或内容回验未通过，禁止提交") from None
     return code
 
 def payload(definition,uid,category,reason,lines,codes):
@@ -89,7 +102,10 @@ def preview(body,uid):
 def simulate(body,uid,key):
     request=dict(body,uuid=str(uuid.UUID(key)))
     out=call("approval","instances","create","--as","user",data=request,dry=True)
-    require(out.get("as")=="user" and out.get("userOpenId")==uid and len(out["api"])==1 and
+    require(out.get("dry_run") is True and out["identity"]=="user"
+            and out["data"]["context"]["user_open_id"]==uid,"飞书 CLI 创建模拟身份不符")
+    out=out["data"]
+    require(len(out["api"])==1 and out["api"][0]["method"]=="POST" and
             out["api"][0]["body"]==request and out["api"][0]["url"]=="/open-apis/approval/v4/instances/initiate",
             "用户身份或创建请求模拟未通过")
     return request

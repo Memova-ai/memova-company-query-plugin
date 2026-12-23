@@ -1,5 +1,7 @@
 """Two separate invocations: server preview, then an explicitly confirmed user action."""
 import argparse
+import tempfile
+import attachments
 import re
 import hashlib
 import json
@@ -29,7 +31,8 @@ def validate(m,user):
             m["employee"].strip() and m["entity"].strip(),"请核对组织、本人和费用主体")
     require(m["items"] and m["category"].strip() and m["reason"].strip(),"缺少明细、类别或事由")
     lines,files,refs,primary=[],{},set(),set()
-    for item in m["items"]:
+    indices={}
+    for index,item in enumerate(m["items"]):
         if item["actor"]==item["claimant"]=="self":
             item=dict(item,actor=user["open_id"],claimant=user["open_id"],
                       history=[dict(x,owner=user["open_id"]) if x["owner"]=="self" else x
@@ -46,15 +49,18 @@ def validate(m,user):
             path=Path(f["path"])
             sha=preflight.digest(path)
             role=f["role"]
+            indices.setdefault(sha,[]).append(index)
             if sha in files:
                 require(role==files[sha][1]=="usage","批次内重复凭证")
                 continue
-            require(path.name.casefold() not in {v[0].name.casefold() for v in files.values()},"附件重名")
             files[sha]=(path,role)
             if role!="usage":
                 primary.add(sha)
     key=str(uuid.uuid5(uuid.NAMESPACE_URL,digest([user["tenant_key"],user["open_id"],form.CODE,sorted(primary)])))
-    return lines, files, key
+    names={h:attachments.label(user["name"],m["category"],lines,indices[h],role,i,path.suffix)
+           for i,(h,(path,role)) in enumerate(files.items(),1)}
+    require(len(names)==len(set(names.values())),"生成的凭证名称冲突")
+    return lines, files, key, names
 
 def exclusive(path,data):
     with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w') as stream:
@@ -81,7 +87,7 @@ def history_state():
         seen.add(token)
 
 def prepare(m,user,definition,folder):
-    lines,files,key=validate(m,user)
+    lines,files,key,names=validate(m,user)
     receipt=folder/(key+".json")
     require(not receipt.exists() and not (folder/(key+".attempt")).exists(),"已有预览或尝试记录，请先查单")
     require(not (folder.parent/".feishu-reimbursement-attempts"/key).exists(),
@@ -89,33 +95,59 @@ def prepare(m,user,definition,folder):
     # Reject a bad category or schema before transmitting bytes.
     api.payload(definition,user["open_id"],m["category"],m["reason"],lines,list(files))
     require(3<=len(files)<=30 and all(0<p.stat().st_size<=50*1024**2 for p,_ in files.values()),"附件数量或大小不符")
+    for sha,(path,_) in files.items():
+        attachments.local(path,sha)
     prior=history_state()
     codes=[]
-    for sha,(path,role) in files.items():
-        require(preflight.digest(path)==sha,"上传前原件已变更")
-        codes.append(api.upload(path))
-        require(preflight.digest(path)==sha,"上传时原件已变更")
+    batch=digest([m,user["open_id"],user["tenant_key"],list(names.items()),prior])
+    for i,(sha,(path,_)) in enumerate(files.items()):
+        same_user(user)
+        marker=folder/(key+f".{i}.upload")
+        verified=folder/(key+f".{i}.verified")
+        if verified.is_file() and not verified.is_symlink():
+            saved=json.loads(verified.read_text())
+            require(saved["batch"]==batch and saved["sha"]==sha and
+                    0<=time.time()-saved["time"]<=1800,"已上传批次变化，需重新核对")
+            codes.append(saved["code"])
+            continue
+        require(not marker.exists(),"上次上传结果不明，请核实，禁止批量重传")
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            copy=Path(tmp)/names[sha]
+            with copy.open("xb") as f:
+                f.write(attachments.local(path,sha))
+            exclusive(marker,dict(batch=batch,sha=sha))
+            try:
+                code=api.upload(copy)
+            except Exception as exc:
+                reason=str(exc) if isinstance(exc, Stop) else "上传或回验未完成"
+                raise Stop(f"第 {i+1} 份{attachments.LABELS[files[sha][1]]}未通过，{reason}，未提交") from None
+            require(preflight.digest(path)==sha==preflight.digest(copy),"上传时文件变化")
+            exclusive(verified,dict(batch=batch,sha=sha,code=code,time=time.time()))
+            codes.append(code)
+    same_user(user)
+    require(history_state()==prior,"历史变化，重新核实后再预览")
     body=api.payload(definition,user["open_id"],m["category"],m["reason"],lines,codes)
     request=api.simulate(body,user["open_id"],key)
     nodes=api.preview(body,user["open_id"])["preview_nodes"]
     require(isinstance(nodes,list) and nodes and all(isinstance(n,dict) and n.get("node_id")
             and not n.get("is_approver_type_free") and not n.get("has_cc_type_free") for n in nodes),
             "需检查审批或抄送节点")
+    require(all(preflight.digest(p)==h for h,(p,_) in files.items()),"预览前凭证已变化")
     created=time.time()
-    stamp=digest([m,request,list(files),user["tenant_key"],"feishu-only-v1",prior,created,digest(nodes)])
+    stamp=digest([m,request,list(names.items()),user["tenant_key"],"verified-files-v2",prior,created,digest(nodes)])
     exclusive(receipt,dict(stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
     return dict(stage="仅预览，未提交",nodes=len(nodes),attachments=len(files),
-                cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp)
+                cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,verified_names=list(names.values()))
 
 def build_claim(m,user,definition,folder,confirmation,resuming=False):
-    lines,files,key=validate(m,user)
+    lines,files,key,names=validate(m,user)
     path=folder/(key+".json")
     require(path.is_file() and not path.is_symlink(),"无有效预览，请先查单")
     receipt=json.loads(path.read_text())
     require(len(files)==len(receipt["codes"]),"附件不符")
     body=api.payload(definition,user["open_id"],m["category"],m["reason"],lines,receipt["codes"])
     request=api.simulate(body,user["open_id"],key)
-    stamp=digest([m,request,list(files),user["tenant_key"],"feishu-only-v1",
+    stamp=digest([m,request,list(names.items()),user["tenant_key"],"verified-files-v2",
                   receipt["history"],receipt["created"],receipt["nodes"]])
     require(stamp==receipt["stamp"] and (resuming or confirmation==stamp),"预览、材料或身份已变更")
     if not resuming:
@@ -124,7 +156,7 @@ def build_claim(m,user,definition,folder,confirmation,resuming=False):
         require(receipt["nodes"]==digest(api.preview(body,user["open_id"])["preview_nodes"]),"审批路径变化")
     claim=dict(request_id=key,applicant=user["open_id"],definition=request["approval_code"],
                confirmation=stamp,created=receipt["created"],request=request,
-               files=[dict(sha=h) for h in files])
+               files=[dict(sha=h,name=names[h]) for h in files])
     return claim,files,receipt
 
 def same_user(user):
@@ -155,6 +187,7 @@ def reserve(folder,key,stamp):
 def submit_confirmed(m,user,definition,folder,confirmation):
     claim,files,receipt=build_claim(m,user,definition,folder,confirmation)
     key=claim["request_id"]
+    require(m.get("test_only",False) is False,"测试预览禁止提交")
     require(not any(p.name.startswith(("测试发票","测试使用","测试付款")) for p,_ in files.values()),
             "合成测试凭证不可提交")
     same_user(user)

@@ -1,4 +1,4 @@
-"""Two separate invocations: server preview, then an explicitly confirmed user action."""
+"""Check own history first, then preview and submit only after explicit confirmation."""
 import argparse
 import tempfile
 import attachments
@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 import time
-import uuid
+import dedup
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 import approval_api as api
@@ -39,6 +39,8 @@ def validate(m,user):
                                for x in item["history"]])
         require(item["actor"]==item["claimant"]==user["open_id"],"仅限已登录本人")
         summary=preflight.inspect(item)
+        if summary["stage"]=="已提交":
+            raise dedup.Submitted("这笔报销已提交，"+summary["status"]+"。")
         require(summary["stage"]=="可准备草稿","查重未通过")
         lines.append(dict(date=item["expense_date"],cny=summary["cny"],content=item["content"]))
         for k in item["references"]:
@@ -56,7 +58,7 @@ def validate(m,user):
             files[sha]=(path,role)
             if role!="usage":
                 primary.add(sha)
-    key=str(uuid.uuid5(uuid.NAMESPACE_URL,digest([user["tenant_key"],user["open_id"],form.CODE,sorted(primary)])))
+    key=dedup.base_key(user,primary)
     names={h:attachments.label(user["name"],m["category"],lines,indices[h],role,i,path.suffix)
            for i,(h,(path,role)) in enumerate(files.items(),1)}
     require(len(names)==len(set(names.values())),"生成的凭证名称冲突")
@@ -68,26 +70,15 @@ def exclusive(path,data):
         stream.flush()
         os.fsync(stream.fileno())
 
-def history_state():
-    # Never transmit history to the finance process. Block if any entry has changed.
-    token=None
-    seen=set()
-    entries={}
-    while True:
-        data=history.page(token)
-        require(isinstance(data["instances"],list) and type(data["has_more"]) is bool,"历史未核实")
-        for item in data["instances"]:
-            require(item["definition_code"]==form.CODE and item["definition_name"]==form.NAME
-                    and item["instance_code"] and item["instance_code"] not in entries,"历史分页不稳定")
-            entries[item["instance_code"]]=item["instance_status"]
-        if not data["has_more"]:
-            return digest(entries)
-        token=data["page_token"]
-        require(token and token not in seen,"历史分页异常")
-        seen.add(token)
+def history_state(rows=None):
+    if rows is None:
+        rows=dedup.records()
+    return digest({code:item["instance_status"] for code,item in rows.items()})
 
 def prepare(m,user,definition,folder):
-    lines,files,key,names=validate(m,user)
+    base,key,rows=dedup.check(m,user,folder.parent)
+    lines,files,verified,names=validate(m,user)
+    require(verified==base,"查重后凭证变化")
     receipt=folder/(key+".json")
     require(not receipt.exists() and not (folder/(key+".attempt")).exists(),"已有预览或尝试记录，请先查单")
     require(not (folder.parent/".feishu-reimbursement-attempts"/key).exists(),
@@ -97,7 +88,7 @@ def prepare(m,user,definition,folder):
     require(3<=len(files)<=30 and all(0<p.stat().st_size<=50*1024**2 for p,_ in files.values()),"附件数量或大小不符")
     for sha,(path,_) in files.items():
         attachments.local(path,sha)
-    prior=history_state()
+    prior=history_state(rows)
     codes=[]
     batch=digest([m,user["open_id"],user["tenant_key"],list(names.items()),prior])
     for i,(sha,(path,_)) in enumerate(files.items()):
@@ -125,7 +116,9 @@ def prepare(m,user,definition,folder):
             exclusive(verified,dict(batch=batch,sha=sha,code=code,time=time.time()))
             codes.append(code)
     same_user(user)
-    require(history_state()==prior,"历史变化，重新核实后再预览")
+    if history_state()!=prior:
+        dedup.check(m,user,folder.parent)
+        raise Stop("历史变化，重新核实后再预览")
     body=api.payload(definition,user["open_id"],m["category"],m["reason"],lines,codes)
     request=api.simulate(body,user["open_id"],key)
     nodes=api.preview(body,user["open_id"])["preview_nodes"]
@@ -135,12 +128,21 @@ def prepare(m,user,definition,folder):
     require(all(preflight.digest(p)==h for h,(p,_) in files.items()),"预览前凭证已变化")
     created=time.time()
     stamp=digest([m,request,list(names.items()),user["tenant_key"],"verified-files-v2",prior,created,digest(nodes)])
-    exclusive(receipt,dict(stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
+    exclusive(receipt,dict(base=base,stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
     return dict(stage="仅预览，未提交",nodes=len(nodes),attachments=len(files),
                 cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,verified_names=list(names.values()))
 
 def build_claim(m,user,definition,folder,confirmation,resuming=False):
-    lines,files,key,names=validate(m,user)
+    lines,files,base,names=validate(m,user)
+    key=base
+    if resuming:
+        # Resume must never allocate a fresh attempt, even after withdrawal.
+        matches=[p.stem for p in folder.glob("*.attempt") if re.fullmatch(r"[a-f0-9-]{36}",p.stem)
+                 and dedup.read(p.with_suffix(".json")).get("base",p.stem)==base]
+        require(len(matches)==1,"未找到唯一的原提交记录，仅查单")
+        key=matches[0]
+    else:
+        key=dedup.retry_key(folder.parent,base,user)
     path=folder/(key+".json")
     require(path.is_file() and not path.is_symlink(),"无有效预览，请先查单")
     receipt=json.loads(path.read_text())
@@ -191,7 +193,9 @@ def submit_confirmed(m,user,definition,folder,confirmation):
     require(not any(p.name.startswith(("测试发票","测试使用","测试付款")) for p,_ in files.values()),
             "合成测试凭证不可提交")
     same_user(user)
-    require(history_state()==receipt["history"],"本人历史已变化，复核查重后重新预览")
+    if history_state()!=receipt["history"]:
+        dedup.check(m,user,folder.parent)
+        raise Stop("本人历史已变化，复核查重后重新预览")
     require(all(preflight.digest(p)==h for h,(p,_) in files.items()),"凭证变化，未提交")
     require(0<=time.time()-receipt["created"]<=1800,"预览过期，未提交")
     same_user(user)
@@ -229,7 +233,7 @@ def resume(m,user,definition,folder,instance=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=["preview","submit-confirmed","resume"])
+    parser.add_argument("action",choices=["check","preview","submit-confirmed","resume"])
     parser.add_argument("--job",type=Path,required=True)
     parser.add_argument("--confirmation")
     parser.add_argument("--instance")
@@ -245,12 +249,17 @@ def main():
     m=json.load(sys.stdin)
     # A direct invocation must not bypass the same first-run identity checks.
     import doctor
-    readiness=doctor.check("preview" if args.action=="preview" else "apply")
+    readiness=doctor.check({"check":"history","preview":"preview"}.get(args.action,"apply"))
     require(not readiness["issues"],"预检未通过 "+",".join(readiness["issues"]))
-    definition=form.read()
-    form.inspect(definition)
     user=api.identity()
     require(hashlib.sha256(user["tenant_key"].encode()).hexdigest()==POLICY["tenant_sha256"],"组织不符")
+    if args.action=="check":
+        _,_,rows=dedup.check(m,user,folder.parent)
+        same_user(user)
+        print(api.encode(dict(stage="未命中相同发票或付款文件，继续核对交易标识",checked=len(rows))))
+        return
+    definition=form.read()
+    form.inspect(definition)
     if args.action=="preview":
         result=prepare(m,user,definition,folder)
     elif args.action=="resume":
@@ -263,6 +272,8 @@ def main():
 if __name__=="__main__":
     try:
         main()
+    except dedup.Submitted as e:
+        print(api.encode(dict(stage="已提交",message=str(e))))
     except Stop as e:
         sys.exit(str(e))
     except (KeyError,TypeError,ValueError,AttributeError,OSError,InvalidOperation,subprocess.SubprocessError):

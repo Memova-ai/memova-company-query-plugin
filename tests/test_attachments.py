@@ -79,3 +79,17 @@ class AttachmentTest(unittest.TestCase):
             h,name=line.split()
             self.assertIn("lark-cli-"+cli_path.VERSION+"-",name)
             self.assertEqual(len(base64.b64decode(h)),32)
+
+    def test_legacy_unknown_filename_only_for_history(self):
+        with patch.object(a.http.client,"HTTPSConnection") as conn:
+            r=conn.return_value.getresponse.return_value
+            r.status=200
+            r.getheader.side_effect=lambda k,*args: ("attachment; filename=unknown-file"
+                                                     if k=="Content-Disposition" else None)
+            r.read.return_value=self.data
+            self.assertEqual(a.download(self.url,history_only=True)[1],hashlib.sha256(self.data).hexdigest())
+            self.assertRaises(ValueError,a.download,self.url,upload=True)
+            self.assertRaises(ValueError,a.download,self.url)
+            self.assertRaises(ValueError,a.download,self.url,history_only=True,upload=True)
+            r.read.return_value=b"<html>login</html>"
+            self.assertRaises(ValueError,a.download,self.url,history_only=True)

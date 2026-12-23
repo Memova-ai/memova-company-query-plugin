@@ -55,7 +55,8 @@ def disposition(header):
     check(Path(name).name==name and "/" not in name and "\\" not in name,"附件名称不符")
     return name
 
-def download(link,*,upload=False):
+def download(link,*,upload=False,history_only=False):
+    check(not (upload and history_only),"上传必须完整回验")
     # Feishu may append a browser-only fragment to a signed CDN link.
     # Only the path and query are sent over HTTPS.
     url=urlsplit(link)._replace(fragment="")
@@ -71,10 +72,10 @@ def download(link,*,upload=False):
         check(resp.status==200,"飞书下载失败")
         length=resp.getheader("Content-Length")
         if length:check(0<int(length)<=LIMIT,"文件过大")
-        name=disposition(resp.getheader("Content-Disposition",""))
+        name="" if history_only else disposition(resp.getheader("Content-Disposition",""))
         data=resp.read(LIMIT+1)
-        check(0<len(data)<=LIMIT and (not length or int(length)==len(data)) and
-              format_ok(data,Path(name).suffix),"下载文件格式、后缀或大小不符")
+        valid=any(format_ok(data,ext) for ext in (".pdf",".jpg",".png",".heic")) if history_only else format_ok(data,Path(name).suffix)
+        check(0<len(data)<=LIMIT and (not length or int(length)==len(data)) and valid,"下载文件格式、后缀或大小不符")
         return name,hashlib.sha256(data).hexdigest()
     finally:
         conn.close()

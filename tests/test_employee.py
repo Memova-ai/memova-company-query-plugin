@@ -53,7 +53,7 @@ class Pilot(unittest.TestCase):
         self.ctx.enter_context(patch.object(api,"preview",return_value=dict(preview_nodes=[dict(node_id="fixed")])))
         self.ctx.enter_context(patch.object(api,"call",side_effect=self.fake))
         self.ctx.enter_context(patch.object(readback,"call",side_effect=self.fake))
-        self.ctx.enter_context(patch.object(attachments,"download",side_effect=lambda n:(n,self.hashes[n])))
+        self.ctx.enter_context(patch.object(attachments,"download",side_effect=lambda n,**kw:(n,self.hashes[n])))
         self.files=[]
         self.hashes={}
         for role,ext in zip(("invoice","paid","usage"),("pdf","jpg","png")):
@@ -80,6 +80,9 @@ class Pilot(unittest.TestCase):
             if self.fault=="timeout":raise TimeoutError
             return dict(instance_code="synthetic")
         assert args[2]=="get" and "--user-id-type" in args
+        if args[args.index("--instance-code")+1]=="other":
+            return dict(definition_code="demo",definition_name=form.NAME,user_id="ou_pilot",
+                        instance_code="other",status="PENDING",form=[dict(type="attachmentV2",value=["usage.png"])])
         rows=json.loads(self.req["form"])
         rows[0].update(option={"key":"opt"},value="办公费")
         rows[3]["value"]=["ou_bad" if self.fault=="recipient" else "ou_pilot"]
@@ -190,3 +193,110 @@ class Pilot(unittest.TestCase):
         self.assertEqual(api.upload.call_count,count+1)
         self.assertFalse(list(second.glob("*.json")))
         self.assertEqual(self.live,0)
+
+    def remote(self,status,code="remote",link="invoice.pdf"):
+        self.entries.append(dict(definition_code="demo",definition_name=form.NAME,instance_code=code,
+                                 instance_status=status,summaries=[dict(key="费用发生日期",value="2026年12月1日"),
+                                                                  dict(key="报销金额",value="42.05 CNY")]))
+        return dict(definition_code="demo",definition_name=form.NAME,user_id="ou_pilot",
+                    instance_code=code,status=status,serial_number="1234",
+                    form=json.dumps([dict(type="attachmentV2",value=[link])]))
+
+    def test_duplicate_before_business_questions_or_upload(self):
+        minimal=dict(items=[dict(files=self.files[:1],amount="42.05")])
+        count=api.upload.call_count
+        for status in ("PENDING","APPROVED",1,2):
+            self.entries.clear()
+            with patch.object(api,"call",return_value=self.remote(status)):
+                with self.assertRaisesRegex(w.dedup.Submitted,"已提交.*1234"):
+                    w.prepare(minimal,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,count)
+        self.assertEqual(self.live,0)
+
+    def test_usage_or_equal_amount_not_proof(self):
+        with patch.object(api,"call",return_value=self.remote(2,link="usage.png")):
+            base,key,_=w.dedup.check(self.m,self.identity,self.tmp)
+            self.assertEqual(base,key)
+
+    def test_withdrawn_does_not_hide_pending(self):
+        self.remote(4,"old")
+        with patch.object(api,"call",return_value=self.remote(1,link="paid.jpg")):
+            with self.assertRaisesRegex(w.dedup.Submitted,"审批中"):
+                w.dedup.check(self.m,self.identity,self.tmp)
+
+    def test_duplicate_arrives_after_preview(self):
+        old=self.fake
+        row=self.remote(2)
+        def call(*a,**kw):
+            if a[2]=="get":return row
+            return old(*a,**kw)
+        with patch.object(api,"call",side_effect=call):
+            with self.assertRaisesRegex(w.dedup.Submitted,"已通过"):
+                self.send()
+        self.assertEqual(self.live,0)
+
+    def test_withdraw_then_retry_once_and_resume(self):
+        self.send()
+        key=self.preview["receipt"]
+        previous={p:p.read_bytes() for p in self.job.iterdir() if p.is_file()}
+        self.job=self.tmp/"next"
+        self.job.mkdir(mode=0o700)
+        with self.assertRaisesRegex(w.dedup.Submitted,"审批中"):
+            w.prepare(self.m,self.identity,self.defn,self.job)
+        with patch.object(w.dedup,"detail",return_value=dict(status="CANCELED")):
+            self.preview=w.prepare(self.m,self.identity,self.defn,self.job)
+            self.assertNotEqual(key,self.preview["receipt"])
+            self.assertEqual(self.send()["attachments"],3)
+            self.assertEqual(self.resume()["instance"],"synthetic")
+            self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,2)
+        self.assertTrue(all(p.read_bytes()==v for p,v in previous.items()))
+
+    def test_unproven_result_does_not_permit_retry(self):
+        self.send()
+        with patch.object(w.dedup,"detail",return_value=dict(status="UNKNOWN")):
+            with self.assertRaisesRegex(api.Stop,"待核实"):
+                w.dedup.check(self.m,self.identity,self.tmp)
+        self.identity["open_id"]="ou_someone"
+        self.assertRaises(api.Stop,w.dedup.retry_key,self.tmp,self.preview["receipt"],self.identity)
+
+    def test_reference_first_and_closed_statuses(self):
+        item=self.m["items"][0]
+        entry=dict(owner="self",references=item["references"],sha256=[],possible_match=True)
+        for state in ("CANCELED","CANCELLED",4,"REJECTED",3):
+            item["history"]=[dict(entry,status=state)]
+            self.assertEqual(w.preflight.inspect(item)["stage"],"可准备草稿")
+        item["history"].append(dict(entry,status="APPROVED"))
+        item["files"]=[]
+        item["evidence_verified"]=False
+        self.assertEqual(w.preflight.inspect(item)["stage"],"已提交")
+        item["history"]=[dict(entry,status="UNKNOWN")]
+        self.assertRaises(ValueError,w.preflight.inspect,item)
+
+    def test_old_linked_retry_then_new_submission_key(self):
+        self.send()
+        base=self.preview["receipt"]
+        linked="00000000-0000-4000-8000-000000000001"
+        w.reserve(self.job,linked,"old")
+        w.exclusive(self.job/(linked+".json"),dict(previous=base))
+        w.exclusive(self.job/(linked+".instance"),dict(instance="next"))
+        with patch.object(w.dedup,"detail",side_effect=[dict(status="CANCELED"),dict(status="PENDING")]):
+            self.assertRaises(w.dedup.Submitted,w.dedup.retry_key,self.tmp,base,self.identity)
+        with patch.object(w.dedup,"detail",return_value=dict(status="CANCELED")):
+            fresh=w.dedup.retry_key(self.tmp,base,self.identity)
+            self.assertNotIn(fresh,[linked,base])
+            self.assertEqual(fresh,w.dedup.retry_key(self.tmp,base,self.identity))
+
+    def test_date_without_zero_padding_and_pagination(self):
+        row=self.remote("APPROVED")
+        self.m["items"][0]["amount"]="99"
+        pages=[dict(instances=[],has_more=True,page_token="second"),dict(instances=self.entries,has_more=False)]
+        with patch.object(w.history,"page",side_effect=pages),patch.object(api,"call",return_value=row):
+            self.assertRaises(w.dedup.Submitted,w.dedup.check,self.m,self.identity,self.tmp)
+
+    def test_partial_batch_identifies_only_matching_item(self):
+        item=dict(files=self.files[:1],amount="42.05")
+        other=dict(files=self.files[1:2],amount="21")
+        with patch.object(api,"call",return_value=self.remote(1)):
+            with self.assertRaisesRegex(w.dedup.Submitted,"第 2 笔报销已提交"):
+                w.dedup.check(dict(items=[other,item]),self.identity,self.tmp)

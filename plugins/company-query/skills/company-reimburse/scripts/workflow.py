@@ -1,5 +1,6 @@
 """Two separate invocations: server preview, then an explicitly confirmed user action."""
 import argparse
+import re
 import hashlib
 import json
 import os
@@ -12,7 +13,6 @@ from decimal import Decimal, InvalidOperation
 import approval_api as api
 import form
 import preflight
-import finance_archive
 import history
 import readback
 from approval_api import require, Stop
@@ -84,9 +84,11 @@ def prepare(m,user,definition,folder):
     lines,files,key=validate(m,user)
     receipt=folder/(key+".json")
     require(not receipt.exists() and not (folder/(key+".attempt")).exists(),"已有预览或尝试记录，请先查单")
+    require(not (folder.parent/".feishu-reimbursement-attempts"/key).exists(),
+            "同一批凭证已有提交尝试，先查单，禁止重提")
     # Reject a bad category or schema before transmitting bytes.
     api.payload(definition,user["open_id"],m["category"],m["reason"],lines,list(files))
-    routing=finance_archive.plan(key,user,files)
+    require(3<=len(files)<=30 and all(0<p.stat().st_size<=50*1024**2 for p,_ in files.values()),"附件数量或大小不符")
     prior=history_state()
     codes=[]
     for sha,(path,role) in files.items():
@@ -100,10 +102,10 @@ def prepare(m,user,definition,folder):
             and not n.get("is_approver_type_free") and not n.get("has_cc_type_free") for n in nodes),
             "需检查审批或抄送节点")
     created=time.time()
-    stamp=digest([m,request,list(files),user["tenant_key"],routing,prior,created,digest(nodes)])
+    stamp=digest([m,request,list(files),user["tenant_key"],"feishu-only-v1",prior,created,digest(nodes)])
     exclusive(receipt,dict(stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
     return dict(stage="仅预览，未提交",nodes=len(nodes),attachments=len(files),
-                cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,archive_plan=routing)
+                cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp)
 
 def build_claim(m,user,definition,folder,confirmation,resuming=False):
     lines,files,key=validate(m,user)
@@ -113,54 +115,59 @@ def build_claim(m,user,definition,folder,confirmation,resuming=False):
     require(len(files)==len(receipt["codes"]),"附件不符")
     body=api.payload(definition,user["open_id"],m["category"],m["reason"],lines,receipt["codes"])
     request=api.simulate(body,user["open_id"],key)
-    stamp=digest([m,request,list(files),user["tenant_key"],finance_archive.plan(key,user,files),
+    stamp=digest([m,request,list(files),user["tenant_key"],"feishu-only-v1",
                   receipt["history"],receipt["created"],receipt["nodes"]])
     require(stamp==receipt["stamp"] and (resuming or confirmation==stamp),"预览、材料或身份已变更")
     if not resuming:
         require(not (folder/(key+".attempt")).exists(),"已尝试，仅可核单续办")
         require(0<=time.time()-receipt["created"]<=1800,"预览过期")
         require(receipt["nodes"]==digest(api.preview(body,user["open_id"])["preview_nodes"]),"审批路径变化")
-    return finance_archive.manifest(key,user,files,stamp,request,receipt["created"]),files,receipt
+    claim=dict(request_id=key,applicant=user["open_id"],definition=request["approval_code"],
+               confirmation=stamp,created=receipt["created"],request=request,
+               files=[dict(sha=h) for h in files])
+    return claim,files,receipt
 
 def same_user(user):
     now=api.identity()
     require(all(now[k]==user[k] for k in ("open_id","tenant_key","name")),"账号已变更，停止")
 
 def finish(folder,claim,instance):
-    key=claim["request_id"]
-    done=folder/(key+".archived")
-    if done.exists():
-        record=json.loads(done.read_text())
-        require(record==dict(instance=instance,stamp=claim["confirmation"]),"已归档记录不符")
-        return dict(stage="此前已核实归档，未重新提交",instance=instance)
     try:
         require(readback.check_instance(claim,instance) is True,"待核单")
     except Exception:
         return dict(stage="已有单号，验单待核实，禁止重提",instance=instance,pending=True)
+    return dict(stage="已发起并核对飞书单据，审批结果以飞书为准",instance=instance,
+                attachments=len(claim["files"]))
+
+def reserve(folder,key,stamp):
+    # Atomic across sibling task directories. Store no originals, names or bank data.
+    root=folder.parent/".feishu-reimbursement-attempts"
+    root.mkdir(mode=0o700,exist_ok=True)
+    require(root.resolve()==root and root.stat().st_uid==os.getuid() and
+            not root.stat().st_mode & 0o077,"请核对本机任务目录")
+    record=dict(timestamp=time.time(),stamp=stamp)
     try:
-        finance_archive.finalize(claim,instance)
-        exclusive(done,dict(instance=instance,stamp=claim["confirmation"]))
-    except Exception:
-        return dict(stage="已验单，归档待续办，禁止重提",instance=instance,pending=True)
-    return dict(stage="已发起并验单，财务归档完成",instance=instance,
-                attachments=len(claim["files"]),destination=claim["routing"]["destination"])
+        exclusive(root/key,record)
+        exclusive(folder/(key+".attempt"),record)
+    except FileExistsError:
+        raise Stop("本批凭证已有提交尝试，请先查单，禁止重提") from None
 
 def submit_confirmed(m,user,definition,folder,confirmation):
     claim,files,receipt=build_claim(m,user,definition,folder,confirmation)
     key=claim["request_id"]
+    require(not any(p.name.startswith(("测试发票","测试使用","测试付款")) for p,_ in files.values()),
+            "合成测试凭证不可提交")
     same_user(user)
     require(history_state()==receipt["history"],"本人历史已变化，复核查重后重新预览")
-    finance_archive.require_stage(claim,files)
-    require(0<=time.time()-receipt["created"]<=1800,"暂存后预览过期，未提交")
-    require(history_state()==receipt["history"],"暂存后历史变化，未提交")
+    require(all(preflight.digest(p)==h for h,(p,_) in files.items()),"凭证变化，未提交")
+    require(0<=time.time()-receipt["created"]<=1800,"预览过期，未提交")
     same_user(user)
-    finance_archive.reserve(claim)
-    exclusive(folder/(key+".attempt"),dict(timestamp=time.time(),stamp=confirmation))
+    reserve(folder,key,confirmation)
     try:
         same_user(user)
         created=api.call("approval","instances","create","--as","user","--yes",data=claim["request"])
         instance=created["instance_code"]
-        require(isinstance(instance,str) and instance.strip(),"缺单号")
+        require(isinstance(instance,str) and re.fullmatch("[a-zA-Z0-9_-]{1,100}",instance),"缺单号")
     except Exception:
         raise Stop("未得到明确提交结果，保留尝试记录，先查本人已发起，禁止重提") from None
     try:
@@ -196,11 +203,12 @@ def main():
     args=parser.parse_args()
     require(not args.instance or args.action=="resume","仅续办可指定单号")
     folder=args.job
-    require(folder.is_absolute() and folder.is_dir() and not folder.is_symlink() and
+    require(folder.is_absolute() and folder.resolve()==folder and folder.is_dir() and not folder.is_symlink() and
             folder.stat().st_uid==os.getuid() and not folder.stat().st_mode & 0o077,
             "需本人专有的私有任务目录，权限为 700")
-    if args.action=="submit-confirmed" and not finance_archive.capabilities()["can_submit"]:
-        raise Stop("财务归档服务尚未接通，本次未提交。无需更换 SharePoint 账号。")
+    if args.action=="submit-confirmed":
+        require(re.fullmatch("[0-9a-f]{64}",args.confirmation or ""),"需要已确认的本单预览")
+        require(any(folder.glob("*.json")),"无预览，未提交")
     m=json.load(sys.stdin)
     # A direct invocation must not bypass the same first-run identity checks.
     import doctor

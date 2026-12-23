@@ -5,7 +5,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import cli_path
-import finance_archive
 import sys
 import form
 import compat
@@ -13,7 +12,7 @@ import compat
 SCOPES=("approval:approval:read","approval:instance:read","approval:instance:write")
 # Identifies the application used in the verified deployment, not a credential.
 from company_policy import POLICY
-FILES=("scripts/readback.py","scripts/finance_archive.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
+FILES=("scripts/readback.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
        "scripts/approval_api.py","scripts/history.py","references/submit.md",
        "references/check.md","references/evidence.md","references/setup.md")
 class Issue(Exception):
@@ -46,9 +45,7 @@ def check(mode="apply",read=run,locate=cli_path.locate):
     if mode!="history":
         report["untested"].append("实际上传和服务端预览")
     if mode=="apply":
-        report["untested"]+=["正式提交","财务专用归档"]
-        report["archive"]=finance_archive.capabilities()
-        report["submission_blockers"]=[report["archive"]["state"]] if not report["archive"]["can_submit"] else []
+        report["untested"].append("正式提交及验单")
     if sys.version_info<(3,9):
         fail("runtime")
     if not all((Path(__file__).resolve().parent.parent/name).is_file() for name in FILES):
@@ -120,4 +117,4 @@ if __name__=="__main__":
     report=check(args.mode)
     report["compatibility"]=inventory
     print(json.dumps(report,ensure_ascii=False))
-    sys.exit(2 if report["issues"] else 3 if report.get("submission_blockers") else 0)
+    sys.exit(2 if report["issues"] else 0)

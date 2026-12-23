@@ -28,8 +28,9 @@ class PreviewBoundary(unittest.TestCase):
     def test_check_no_external_tools(self):
         with patch.object(subprocess,'run',side_effect=AssertionError):
             result=doctor.check(locate=lambda _:None)
-            self.assertFalse(result['archive']['can_submit'])
-            self.assertEqual(result['submission_blockers'],['archive_service_pending'])
+            self.assertIn('cli_missing',result['issues'])
+            self.assertNotIn('archive',result)
+            self.assertNotIn('submission_blockers',result)
             self.assertNotIn('archive',doctor.check('history',locate=lambda _:None))
             self.assertNotIn('submission_blockers',doctor.check('preview',locate=lambda _:None))
 

@@ -40,12 +40,12 @@ def check(m):
         return "字段一致，待最终确认"
     if not b.get("instance") or str(b.get("status")).upper() not in ("1","2","APPROVED","PENDING","RUNNING"):
         return "核查单号与状态，禁止重提"
-    return "仅核验或续办归档，禁止重提"
+    return "仅核验飞书单据，禁止重提"
 
 if __name__ == "__main__":
     try:
         msg=check(json.load(sys.stdin))
         print(msg)
-        sys.exit(0 if msg in {"字段一致，待最终确认","仅核验或续办归档，禁止重提"} else 2)
+        sys.exit(0 if msg in {"字段一致，待最终确认","仅核验飞书单据，禁止重提"} else 2)
     except (ValueError,KeyError,TypeError,AttributeError):
         sys.exit("字段不完整，停止办理并核查")

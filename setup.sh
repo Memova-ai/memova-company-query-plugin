@@ -28,7 +28,7 @@ codex plugin add "company-query-preview@$market"
 codex plugin list --marketplace "$market" --json | python3 -c '
 import json,sys
 rows=json.load(sys.stdin)["installed"]
-if not any(r["pluginId"]=="company-query-preview@memova-company-query-preview" and r["enabled"] and r["version"]=="2.0.0-beta.4" for r in rows):
+if not any(r["pluginId"]=="company-query-preview@memova-company-query-preview" and r["enabled"] and r["version"]=="2.0.0-beta.5" for r in rows):
     sys.exit("未检测到预期测试版本，请检查安装结果。")
 '
 echo '请新开对话，选择「公司查询 2.0 测试版」。原版入口保持不变。'

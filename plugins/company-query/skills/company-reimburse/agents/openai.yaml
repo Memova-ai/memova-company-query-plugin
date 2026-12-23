@@ -1,4 +1,4 @@
 interface:
   display_name: "员工报销（后台版）"
-  short_description: "核对本人报销凭证和重复记录，可按需预览飞书报销，财务试点支持本人确认提交和归档"
+  short_description: "核对本人报销材料和重复记录，在对话中预览，确认后向飞书提交并验单"
   default_prompt: "用 $company-reimburse 帮我办理这些附件的报销。"

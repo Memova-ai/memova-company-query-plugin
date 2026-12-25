@@ -1,0 +1,302 @@
+"""Feishu-only employee workflow, fully offline with synthetic receipts."""
+from contextlib import ExitStack
+import hashlib
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"plugins/company-query/skills/company-reimburse/scripts"))
+import workflow as w
+import approval_api as api
+import readback
+import attachments
+import form
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def fields(mapping):
+    return [dict(name=k,type=v,id="x"+k,required=True,
+                 option={"multi":False} if v=="contact" else [{"text":"办公费","value":"opt"}],
+                 children=fields(form.DETAIL) if v=="fieldList" else []) for k,v in mapping.items()]
+
+
+class Pilot(unittest.TestCase):
+    def setUp(self):
+        self.ctx=ExitStack()
+        self.addCleanup(self.ctx.close)
+        self.tmp=Path(self.ctx.enter_context(tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)))
+        self.job=self.tmp/"case"
+        self.job.mkdir(mode=0o700)
+        self.identity=dict(open_id="ou_pilot",name="示例",tenant_key="org")
+        self.live=0
+        self.fault=""
+        self.calls=[]
+        self.entries=[]
+        self.defn=dict(approval_name=form.NAME,form=fields(form.FIELDS))
+        self.ctx.enter_context(patch.object(form,"CODE","demo"))
+        self.ctx.enter_context(patch.object(w,"ORG","演示"))
+        self.ctx.enter_context(patch.object(subprocess,"run",side_effect=AssertionError("no CLI")))
+        self.ctx.enter_context(patch.object(socket,"create_connection",side_effect=AssertionError("offline")))
+        self.ctx.enter_context(patch.object(api,"identity",side_effect=lambda:dict(self.identity)))
+        self.ctx.enter_context(patch.object(w.history,"page",side_effect=lambda token:dict(instances=self.entries,has_more=False)))
+        def uploaded(p):
+            self.hashes[p.name]=digest(p.read_bytes())
+            return p.name
+        self.ctx.enter_context(patch.object(api,"upload",side_effect=uploaded))
+        self.ctx.enter_context(patch.object(api,"preview",return_value=dict(preview_nodes=[dict(node_id="fixed")])))
+        self.ctx.enter_context(patch.object(api,"call",side_effect=self.fake))
+        self.ctx.enter_context(patch.object(readback,"call",side_effect=self.fake))
+        self.ctx.enter_context(patch.object(attachments,"download",side_effect=lambda n,**kw:(n,self.hashes[n])))
+        self.files=[]
+        self.hashes={}
+        for role,ext in zip(("invoice","paid","usage"),("pdf","jpg","png")):
+            f=self.tmp/(role+"."+ext)
+            f.write_bytes({"pdf":b"%PDF-1.5 example %%EOF", "jpg":bytes.fromhex("ffd8ffe012ffd9"),
+                           "png":bytes.fromhex("89504e470d0a1a0a49454e44")}[ext])
+            self.files.append(dict(role=role,path=str(f)))
+            self.hashes[f.name]=digest(f.read_bytes())
+        item=dict(actor="self",claimant="self",content="办公",currency="CNY",amount="42.05",paid_amount="42.05",
+                  paid_date="2026-12-02",expense_date="2026-12-01",references=["demo/1"],files=self.files,
+                  evidence_verified=True,history_complete=True,history=[])
+        self.m=dict(employee="示例",organization="演示",entity="演示",reason="模拟",category="办公费",items=[item])
+        self.preview=w.prepare(self.m,self.identity,self.defn,self.job)
+
+    def fake(self,*args,**kw):
+        if kw.get("dry"):
+            return dict(identity="user",dry_run=True,data=dict(context=dict(user_open_id="ou_pilot"),
+                        api=[dict(body=kw["data"],method="POST",url="/open-apis/approval/v4/instances/initiate")]))
+        if args[2]=="create":
+            assert args==("approval","instances","create","--as","user","--yes")
+            self.live+=1
+            self.req=kw["data"]
+
+            if self.fault=="timeout":raise TimeoutError
+            return dict(instance_code="synthetic")
+        assert args[2]=="get" and "--user-id-type" in args
+        if args[args.index("--instance-code")+1]=="other":
+            return dict(definition_code="demo",definition_name=form.NAME,user_id="ou_pilot",
+                        instance_code="other",status="PENDING",form=[dict(type="attachmentV2",value=["usage.png"])])
+        rows=json.loads(self.req["form"])
+        rows[0].update(option={"key":"opt"},value="办公费")
+        rows[3]["value"]=["ou_bad" if self.fault=="recipient" else "ou_pilot"]
+        if self.fault=="empty_value":rows[3]["value"]=[]
+        if self.fault=="wrong_id":rows[3].update(value=[],open_ids=["ou_bad"])
+        if self.fault=="amount":rows[2]["value"][0][2]["value"]=123
+        if self.fault=="file":rows[4]["value"][0]="other"
+        return dict(definition_code="demo",definition_name=form.NAME,user_id="ou_pilot",reverted=False,
+                    instance_code="synthetic",status="PENDING",form=json.dumps(rows),start_time=int(w.time.time()*1000))
+
+    def send(self):
+        return w.submit_confirmed(self.m,self.identity,self.defn,self.job,self.preview["confirmation"])
+
+    def resume(self,instance=None):
+        return w.resume(self.m,self.identity,self.defn,self.job,instance)
+
+    def test_verified_without_storage(self):
+        result=self.send()
+        self.assertEqual(result["attachments"],3)
+        self.assertFalse(result.get("pending"))
+        self.assertEqual(self.live,1)
+        self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.resume()["instance"],"synthetic")
+        self.assertEqual(self.live,1)
+        self.assertNotIn("archive_plan",self.preview)
+
+    def test_second_job(self):
+        second=self.tmp/"second"
+        second.mkdir()
+        other=w.prepare(self.m,self.identity,self.defn,second)
+        self.send()
+        self.assertRaises(api.Stop,w.submit_confirmed,self.m,self.identity,self.defn,second,other["confirmation"])
+        self.assertEqual(self.live,1)
+
+    def test_unknown_result(self):
+        self.fault="timeout"
+        self.assertRaises(api.Stop,self.send)
+        self.assertRaises(api.Stop,self.send)
+        self.assertRaises(api.Stop,self.resume)
+        self.assertRaises(api.Stop,self.resume,"wrong")
+        self.assertEqual(self.resume("synthetic")["instance"],"synthetic")
+        self.assertEqual(self.live,1)
+
+    def test_mismatched_details(self):
+        self.fault="recipient"
+        self.assertTrue(self.send()["pending"])
+        for self.fault in ("amount","file","wrong_id"):
+            self.assertTrue(self.resume()["pending"])
+        self.assertEqual(self.live,1)
+
+    def test_expiry(self):
+        with patch.object(w.time,"time",return_value=w.time.time()+1900):
+            self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,0)
+
+    def test_history_change(self):
+        self.entries.append(dict(definition_code="demo",definition_name=form.NAME,instance_code="other",instance_status="PENDING"))
+        self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,0)
+
+    def test_changed_identity(self):
+        self.identity["open_id"]="ou_different"
+        self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,0)
+
+    def test_modified_approval_path(self):
+        with patch.object(api,"preview",return_value=dict(preview_nodes=[dict(node_id="changed")])):
+            self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,0)
+
+    def test_wrong_confirmation(self):
+        self.preview["confirmation"]="wrong"
+        self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,0)
+
+    def test_changed_after_preview(self):
+        Path(self.files[2]["path"]).write_bytes(b"x")
+        self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,0)
+
+
+    def test_real_contact_empty_value(self):
+        self.fault="empty_value"
+        self.assertEqual(self.send()["attachments"],3)
+
+    def test_labels_and_originals(self):
+        for f,prefix,name in zip(self.files,["发票","付款记录","使用截图"],self.preview["verified_names"]):
+            original=Path(f["path"])
+            self.assertTrue(name.startswith(prefix+"_示例_2026-12-01_办公费_01_42.05元"))
+            self.assertEqual(Path(name).suffix,original.suffix)
+            self.assertEqual(self.hashes[name],digest(original.read_bytes()))
+            self.assertEqual(original.stem,f["role"])
+        self.assertFalse(any(x.is_dir() for x in self.job.iterdir()))
+
+    def test_renamed_format_mismatch(self):
+        Path(self.files[0]["path"]).write_bytes(b"<html>not pdf</html>")
+        with self.assertRaises(ValueError):
+            w.prepare(self.m,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,3)
+
+    def test_unknown_first_upload_never_retried(self):
+        second=self.tmp/"second"
+        second.mkdir()
+        api.upload.side_effect=api.Stop("download mismatch")
+        count=api.upload.call_count
+        for i in range(2):
+            self.assertRaises(api.Stop,w.prepare,self.m,self.identity,self.defn,second)
+        self.assertEqual(api.upload.call_count,count+1)
+        self.assertFalse(list(second.glob("*.json")))
+        self.assertEqual(self.live,0)
+
+    def remote(self,status,code="remote",link="invoice.pdf"):
+        self.entries.append(dict(definition_code="demo",definition_name=form.NAME,instance_code=code,
+                                 instance_status=status,summaries=[dict(key="费用发生日期",value="2026年12月1日"),
+                                                                  dict(key="报销金额",value="42.05 CNY")]))
+        return dict(definition_code="demo",definition_name=form.NAME,user_id="ou_pilot",
+                    instance_code=code,status=status,serial_number="1234",
+                    form=json.dumps([dict(type="attachmentV2",value=[link])]))
+
+    def test_duplicate_before_business_questions_or_upload(self):
+        minimal=dict(items=[dict(files=self.files[:1],amount="42.05")])
+        count=api.upload.call_count
+        for status in ("PENDING","APPROVED",1,2):
+            self.entries.clear()
+            with patch.object(api,"call",return_value=self.remote(status)):
+                with self.assertRaisesRegex(w.dedup.Submitted,"已提交.*1234"):
+                    w.prepare(minimal,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,count)
+        self.assertEqual(self.live,0)
+
+    def test_usage_or_equal_amount_not_proof(self):
+        with patch.object(api,"call",return_value=self.remote(2,link="usage.png")):
+            base,key,_=w.dedup.check(self.m,self.identity,self.tmp)
+            self.assertEqual(base,key)
+
+    def test_withdrawn_does_not_hide_pending(self):
+        self.remote(4,"old")
+        with patch.object(api,"call",return_value=self.remote(1,link="paid.jpg")):
+            with self.assertRaisesRegex(w.dedup.Submitted,"审批中"):
+                w.dedup.check(self.m,self.identity,self.tmp)
+
+    def test_duplicate_arrives_after_preview(self):
+        old=self.fake
+        row=self.remote(2)
+        def call(*a,**kw):
+            if a[2]=="get":return row
+            return old(*a,**kw)
+        with patch.object(api,"call",side_effect=call):
+            with self.assertRaisesRegex(w.dedup.Submitted,"已通过"):
+                self.send()
+        self.assertEqual(self.live,0)
+
+    def test_withdraw_then_retry_once_and_resume(self):
+        self.send()
+        key=self.preview["receipt"]
+        previous={p:p.read_bytes() for p in self.job.iterdir() if p.is_file()}
+        self.job=self.tmp/"next"
+        self.job.mkdir(mode=0o700)
+        with self.assertRaisesRegex(w.dedup.Submitted,"审批中"):
+            w.prepare(self.m,self.identity,self.defn,self.job)
+        with patch.object(w.dedup,"detail",return_value=dict(status="CANCELED")):
+            self.preview=w.prepare(self.m,self.identity,self.defn,self.job)
+            self.assertNotEqual(key,self.preview["receipt"])
+            self.assertEqual(self.send()["attachments"],3)
+            self.assertEqual(self.resume()["instance"],"synthetic")
+            self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,2)
+        self.assertTrue(all(p.read_bytes()==v for p,v in previous.items()))
+
+    def test_unproven_result_does_not_permit_retry(self):
+        self.send()
+        with patch.object(w.dedup,"detail",return_value=dict(status="UNKNOWN")):
+            with self.assertRaisesRegex(api.Stop,"待核实"):
+                w.dedup.check(self.m,self.identity,self.tmp)
+        self.identity["open_id"]="ou_someone"
+        self.assertRaises(api.Stop,w.dedup.retry_key,self.tmp,self.preview["receipt"],self.identity)
+
+    def test_reference_first_and_closed_statuses(self):
+        item=self.m["items"][0]
+        entry=dict(owner="self",references=item["references"],sha256=[],possible_match=True)
+        for state in ("CANCELED","CANCELLED",4,"REJECTED",3):
+            item["history"]=[dict(entry,status=state)]
+            self.assertEqual(w.preflight.inspect(item)["stage"],"可准备草稿")
+        item["history"].append(dict(entry,status="APPROVED"))
+        item["files"]=[]
+        item["evidence_verified"]=False
+        self.assertEqual(w.preflight.inspect(item)["stage"],"已提交")
+        item["history"]=[dict(entry,status="UNKNOWN")]
+        self.assertRaises(ValueError,w.preflight.inspect,item)
+
+    def test_old_linked_retry_then_new_submission_key(self):
+        self.send()
+        base=self.preview["receipt"]
+        linked="00000000-0000-4000-8000-000000000001"
+        w.reserve(self.job,linked,"old")
+        w.exclusive(self.job/(linked+".json"),dict(previous=base))
+        w.exclusive(self.job/(linked+".instance"),dict(instance="next"))
+        with patch.object(w.dedup,"detail",side_effect=[dict(status="CANCELED"),dict(status="PENDING")]):
+            self.assertRaises(w.dedup.Submitted,w.dedup.retry_key,self.tmp,base,self.identity)
+        with patch.object(w.dedup,"detail",return_value=dict(status="CANCELED")):
+            fresh=w.dedup.retry_key(self.tmp,base,self.identity)
+            self.assertNotIn(fresh,[linked,base])
+            self.assertEqual(fresh,w.dedup.retry_key(self.tmp,base,self.identity))
+
+    def test_date_without_zero_padding_and_pagination(self):
+        row=self.remote("APPROVED")
+        self.m["items"][0]["amount"]="99"
+        pages=[dict(instances=[],has_more=True,page_token="second"),dict(instances=self.entries,has_more=False)]
+        with patch.object(w.history,"page",side_effect=pages),patch.object(api,"call",return_value=row):
+            self.assertRaises(w.dedup.Submitted,w.dedup.check,self.m,self.identity,self.tmp)
+
+    def test_partial_batch_identifies_only_matching_item(self):
+        item=dict(files=self.files[:1],amount="42.05")
+        other=dict(files=self.files[1:2],amount="21")
+        with patch.object(api,"call",return_value=self.remote(1)):
+            with self.assertRaisesRegex(w.dedup.Submitted,"第 2 笔报销已提交"):
+                w.dedup.check(dict(items=[other,item]),self.identity,self.tmp)

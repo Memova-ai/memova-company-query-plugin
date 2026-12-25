@@ -1,0 +1,4 @@
+interface:
+  display_name: "员工报销（后台版）"
+  short_description: "先查本人有效审批，未重复再核对材料，在对话中预览，确认后向飞书提交并验单"
+  default_prompt: "用 $company-reimburse 帮我办理这些附件的报销。"

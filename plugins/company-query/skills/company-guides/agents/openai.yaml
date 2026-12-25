@@ -1,0 +1,4 @@
+interface:
+  display_name: "公司制度与文档"
+  short_description: "查员工手册、公司管理知识和已授权的空间页面，回答时附上依据"
+  default_prompt: "用 $company-guides 查一下员工报销的流程和所需材料。"

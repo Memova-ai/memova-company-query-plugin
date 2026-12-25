@@ -1,12 +1,12 @@
 """Accept only the approved company file from managed storage or on stdin, never credentials or a chat attachment."""
 import os,sys,tempfile,hashlib,base64
 from pathlib import Path
-import company_policy
+import company_policy, discover, subprocess
 PIN = b"NlILB9_IEfG7tyxp0zvSpux_T0siIc2WGTfFd4UoSQE="
 
 FEISHU_PIN = b'4Ur9gxLdVTWhaPSUwlO4IM632jd2Ub5BPpM4-6OA34A='
 
-def provision(managed=False):
+def provision(managed=False,from_feishu=False):
     home=Path(os.environ.get("CODEX_HOME",Path.home()/".codex")).expanduser()
     path=home/"company-reimburse.json"
     if not home.is_absolute() or not home.is_dir() or home.is_symlink():
@@ -14,13 +14,15 @@ def provision(managed=False):
     if os.name=="posix" and (home.stat().st_uid!=os.getuid() or home.stat().st_mode&0o022):
         sys.exit("请核对 Codex 配置目录权限。")
     def trusted(data):
-        return base64.urlsafe_b64encode(hashlib.sha256(data).digest()) in (PIN,FEISHU_PIN)
+        return base64.urlsafe_b64encode(hashlib.sha256(data).digest()) in (PIN,FEISHU_PIN,discover.PROFILE_PIN)
     if os.path.lexists(path):
         if company_policy.read() and trusted(path.read_bytes()):
             print("已复用公司配置。")
             return
         sys.exit("保留已有配置，请管理员核对。")
-    if managed:
+    if from_feishu:
+        raw=discover.resolve()
+    elif managed:
         source=Path.home()/".config"/"memova"/"company-reimburse.json"
         if not source.is_file() or source.is_symlink() or source.stat().st_size>8192:
             sys.exit("未找到受管报销配置，请管理员下发。")
@@ -47,6 +49,12 @@ def provision(managed=False):
 if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--managed",action="store_true")
-    try:provision(parser.parse_args().managed)
-    except OSError:sys.exit("无法完成公司配置，未替换已有文件。")
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument("--managed",action="store_true")
+    group.add_argument("--from-feishu",action="store_true")
+    args=parser.parse_args()
+    try:provision(args.managed,args.from_feishu)
+    except (discover.api.Stop,discover.doctor.Issue) as exc:
+        sys.exit(str(exc))
+    except (OSError,KeyError,TypeError,ValueError,AttributeError,subprocess.SubprocessError):
+        sys.exit("飞书身份、表单或配置未核实，未替换已有文件。")

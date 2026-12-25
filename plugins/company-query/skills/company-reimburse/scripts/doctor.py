@@ -54,6 +54,16 @@ def check(mode="apply",read=run,locate=cli_path.locate):
     if not locate("lark-cli"):
         fail("cli_missing")
     if report["issues"]:
+        if report["issues"]==["company_policy_missing"]:
+            # Group administrator actions. Never verify or log in to an untrusted app.
+            try:
+                info=read("auth","status")
+                if not info.get("appId"):
+                    fail("app_config_required")
+            except Issue as exc:
+                fail(str(exc))
+            except (OSError,subprocess.SubprocessError,AttributeError,TypeError,ValueError):
+                fail("auth_unavailable")
         return report
     good("本地组件")
     try:

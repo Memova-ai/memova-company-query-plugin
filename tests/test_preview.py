@@ -48,5 +48,28 @@ class PreviewBoundary(unittest.TestCase):
                 for tool in ('microsoft_sharepoint_', 'upload_file_to_folder', 'move_or_rename_item','list_folder_items'):
                     self.assertNotIn(tool,f.read_text(),str(f))
 
+    def test_missing_settings_grouped_without_login(self):
+        def no_app(*args):
+            self.assertEqual(args,("auth","status"))
+            raise doctor.Issue("app_config_required")
+        with patch.object(doctor,"POLICY",{}):
+            issues=doctor.check(read=no_app,locate=lambda _:True)["issues"]
+            self.assertEqual(issues,["company_policy_missing","app_config_required"])
+
+    def test_managed_profile_untrusted_or_missing(self):
+        import os
+        import provision
+        with tempfile.TemporaryDirectory(dir=ROOT) as td, patch.dict(os.environ, HOME=td,CODEX_HOME=td):
+            home=Path(td)
+            self.assertRaises(SystemExit,provision.provision,True)
+            source=home/".config/memova/company-reimburse.json"
+            source.parent.mkdir(parents=True)
+            source.write_text("{}")
+            self.assertRaises(SystemExit,provision.provision,True)
+            self.assertFalse((home/source.name).exists())
+            (home/source.name).write_text("preserve")
+            self.assertRaises(SystemExit,provision.provision,True)
+            self.assertEqual((home/source.name).read_text(),"preserve")
+
 if __name__=='__main__':
     unittest.main()

@@ -1,4 +1,4 @@
-"""Accept only the approved company file on stdin, never credentials or a chat attachment."""
+"""Accept only the approved company file from managed storage or on stdin, never credentials or a chat attachment."""
 import os,sys,tempfile,hashlib,base64
 from pathlib import Path
 import company_policy
@@ -6,7 +6,7 @@ PIN = b"NlILB9_IEfG7tyxp0zvSpux_T0siIc2WGTfFd4UoSQE="
 
 FEISHU_PIN = b'4Ur9gxLdVTWhaPSUwlO4IM632jd2Ub5BPpM4-6OA34A='
 
-def provision():
+def provision(managed=False):
     home=Path(os.environ.get("CODEX_HOME",Path.home()/".codex")).expanduser()
     path=home/"company-reimburse.json"
     if not home.is_absolute() or not home.is_dir() or home.is_symlink():
@@ -20,8 +20,17 @@ def provision():
             print("已复用公司配置。")
             return
         sys.exit("保留已有配置，请管理员核对。")
-    if sys.stdin.isatty():sys.exit("尚未取得公司授权的配置。")
-    raw=sys.stdin.buffer.read(8193)
+    if managed:
+        source=Path.home()/".config"/"memova"/"company-reimburse.json"
+        if not source.is_file() or source.is_symlink() or source.stat().st_size>8192:
+            sys.exit("未找到受管报销配置，请管理员下发。")
+        with source.open("rb") as stream:
+            raw=stream.read(8193)
+        if base64.urlsafe_b64encode(hashlib.sha256(raw).digest())!=FEISHU_PIN:
+            sys.exit("受管配置不匹配，未写入。")
+    else:
+        if sys.stdin.isatty():sys.exit("尚未取得公司授权的配置。")
+        raw=sys.stdin.buffer.read(8193)
     if not trusted(raw):sys.exit("公司配置与发布版本不匹配，未写入。")
     with tempfile.NamedTemporaryFile(dir=home,delete=False) as f:
         tmp=Path(f.name)
@@ -36,5 +45,8 @@ def provision():
     if not company_policy.read():sys.exit("未能验证配置，请管理员核对。")
     print("员工报销公司配置已就绪。")
 if __name__=="__main__":
-    try:provision()
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--managed",action="store_true")
+    try:provision(parser.parse_args().managed)
     except OSError:sys.exit("无法完成公司配置，未替换已有文件。")

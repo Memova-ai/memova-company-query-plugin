@@ -9,13 +9,31 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 ROLES = {"invoice","substitute","paid","usage"}
-# A published fingerprint keeps the internal handbook title out of the public package.
-TITLE_PIN = b"IKKm_UIZDj8XOZL3BgCVPgGQd3Z3V0-fAt4gFHW4xYg="
+# Exact legal names stay out of the public package.
+TITLE_PINS = frozenset({
+    b'IKKm_UIZDj8XOZL3BgCVPgGQd3Z3V0-fAt4gFHW4xYg=',
+    b'TiJEuxXPN8JFmMvsvgrlweL2WUo464uOToC2c2cRdCk=',
+})
+
+class EntityError(ValueError):
+    pass
+
+def legal_name(value):
+    if not isinstance(value,str) or not value.strip():
+        raise EntityError("请核实替票购买方、本人所属公司及本笔费用承担公司的全称")
+    return "".join(value.split())
+
+def verify_entity(files,entity,employer):
+    company=legal_name(entity)
+    if legal_name(employer)!=company:
+        raise EntityError("员工所属公司和费用承担公司不一致，请先核实跨主体处理依据")
+    if base64.urlsafe_b64encode(hashlib.sha256(company.encode()).digest()) not in TITLE_PINS:
+        raise EntityError("费用主体未列入支持范围，请核对公司全称")
+    for number,entry in enumerate(files,1):
+        if legal_name(entry.get("buyer"))!=company:
+            raise EntityError(f"第 {number} 张替票抬头与费用承担公司不一致，请核实该票")
 
 def substitute_amount(entry):
-    title=entry.get("buyer","").strip()
-    require(base64.urlsafe_b64encode(hashlib.sha256(title.encode()).digest())==TITLE_PIN,
-            "替票抬头不符合员工手册")
     require(entry.get("eligible_verified") is True and entry.get("category","").strip()
             and not re.search(r"餐饮|餐费|食品|超市|生活用品|住宿|酒店|个人消费",entry["category"]),
             "核对替票类别和经营用途")
@@ -61,7 +79,7 @@ def norm(v):
     require(isinstance(v,str) and v.strip(),"标识为空")
     return v.strip().casefold()
 
-def inspect(m):
+def inspect(m,*,entity=None,employer=None,resuming=False):
     require(norm(m["actor"])==norm(m["claimant"]),"仅限本人")
     files = {}
     for entry in m.get("files",[]):
@@ -97,6 +115,14 @@ def inspect(m):
     expected={"paid","usage","substitute" if substitutes else "invoice"}
     require(set(files.values())==expected,"每笔需付款、使用证明及原票或替票，请分开核对")
     if substitutes:
+        # A legacy read-only resume rechecks its original confirmation hash, never creates.
+        if not resuming:
+            company=entity if entity is not None else m.get("entity")
+            affiliation=employer if employer is not None else m.get("employer")
+            verify_entity(substitutes,company,affiliation)
+            for key,value in (("entity",company),("employer",affiliation)):
+                if key in m and legal_name(m[key])!=legal_name(value):
+                    raise EntityError("明细与整单主体不一致，请按实际承担公司分别办理")
         require(m.get("exception_approved") is True and m.get("missing_invoice_reason","").strip(),
                 "需核实原票缺失原因和例外批准")
         require(len(invoice_ids)==len(substitutes) and not ids & invoice_ids,"替票编号缺失或重复")
@@ -125,5 +151,7 @@ if __name__ == "__main__":
         result=inspect(json.load(sys.stdin))
         print(json.dumps(result,ensure_ascii=False))
         sys.exit(0 if result["stage"]=="可准备草稿" else 2)
+    except EntityError as e:
+        sys.exit(str(e))
     except (ValueError,KeyError,TypeError,OSError,InvalidOperation,AttributeError):
         sys.exit("预检未过，请检查身份、材料、汇率和历史候选，勿提交。")

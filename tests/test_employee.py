@@ -305,7 +305,10 @@ class Pilot(unittest.TestCase):
         import base64
         buyer="测试抬头"
         pin=base64.urlsafe_b64encode(hashlib.sha256(buyer.encode()).digest())
-        self.ctx.enter_context(patch.object(w.preflight,"TITLE_PIN",pin))
+        child_pin=base64.urlsafe_b64encode(hashlib.sha256("测试子公司".encode()).digest())
+        self.ctx.enter_context(patch.object(w.preflight,"TITLE_PINS",{pin,child_pin}))
+        self.m.update(entity=buyer,employer=buyer)
+        self.m["items"][0].update(entity=buyer,employer=buyer)
         ticket=dict(self.files[0],role="substitute",buyer=buyer,category="办公用品",invoice_ref="issuer/test",
                     eligible_verified=True,face_cny=face)
         self.job=self.tmp/"alt"
@@ -407,3 +410,50 @@ class Pilot(unittest.TestCase):
             with self.assertRaisesRegex(api.Stop,"逐笔核实"):
                 w.prepare(self.m,self.identity,self.defn,self.job)
         self.assertEqual(api.upload.call_count,3)
+
+    def test_subsidiary_two_receipts_and_two_charges(self):
+        self.two_charges()
+        self.m.update(entity="测试子公司",employer="测试子公司")
+        for item in self.m["items"]:
+            item.update(entity="测试子公司",employer="测试子公司")
+            item["files"][0].update(buyer="测试 子公司",face_cny="66.60")
+        other=self.tmp/"other.pdf"
+        other.write_bytes(b"%PDF-1.5 example2 %%EOF")
+        self.m["items"][1]["files"][0]["allocated_cny"]="10"
+        self.m["items"][1]["files"].append(dict(self.m["items"][1]["files"][0],
+                  invoice_ref="issuer/second",path=str(other),face_cny="59",allocated_cny="50"))
+        self.preview=w.prepare(self.m,self.identity,self.defn,self.job)
+        self.assertEqual(self.preview["cny"],"110.00")
+        self.assertEqual(self.preview["attachments"],4)
+        self.assertEqual(self.live,0)
+        self.assertEqual(self.send()["attachments"],4)
+        self.assertEqual(self.live,1)
+
+    def test_both_approved_but_cross_entity_blocked(self):
+        item,ticket=self.alternative()
+        for obj,key,value in [(self.m,"entity","测试子公司"),(self.m,"employer","测试子公司"),
+                              (item,"entity","测试子公司"),(ticket,"buyer","测试子公司"),
+                              (ticket,"buyer","测试子"),(self.m,"employer","")]:
+            with patch.dict(obj,{key:value}):
+                self.assertRaises(w.preflight.EntityError,w.prepare,self.m,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,3)
+
+    def test_second_ticket_checked_and_unknown_entity_rejected(self):
+        item,ticket=self.alternative()
+        other=self.tmp/"other.pdf"
+        other.write_bytes(b"%PDF-1.5 example2 %%EOF")
+        item["files"].append(dict(ticket,buyer="测试子公司",invoice_ref="issuer/second",path=str(other)))
+        self.assertRaisesRegex(w.preflight.EntityError,"第 2 张",w.preflight.inspect,item)
+        for target in (item,self.m):
+            target.update(entity="第三方",employer="第三方")
+        for f in item["files"]:
+            if f["role"]=="substitute":f.update(buyer="第三方")
+        self.assertRaisesRegex(w.preflight.EntityError,"支持范围",w.prepare,self.m,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,3)
+
+    def test_recheck_employer_before_submission(self):
+        self.alternative()
+        self.preview=w.prepare(self.m,self.identity,self.defn,self.job)
+        self.m["employer"]="测试子公司"
+        self.assertRaises(w.preflight.EntityError,self.send)
+        self.assertEqual(self.live,0)

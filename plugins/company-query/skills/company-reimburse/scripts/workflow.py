@@ -26,7 +26,7 @@ def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,
                           separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
-def validate(m,user):
+def validate(m,user,*,resuming=False):
     require(m["organization"]==ORG and m["employee"]==user["name"] and
             m["employee"].strip() and m["entity"].strip(),"请核对组织、本人和费用主体")
     require(m["items"] and m["category"].strip() and m["reason"].strip(),"缺少明细、类别或事由")
@@ -40,7 +40,7 @@ def validate(m,user):
                       history=[dict(x,owner=user["open_id"]) if x["owner"]=="self" else x
                                for x in item["history"]])
         require(item["actor"]==item["claimant"]==user["open_id"],"仅限已登录本人")
-        summary=preflight.inspect(item)
+        summary=preflight.inspect(item,entity=m["entity"],employer=m.get("employer"),resuming=resuming)
         if summary["stage"]=="已提交":
             raise dedup.Submitted("这笔报销已提交，"+summary["status"]+"。")
         require(summary["stage"]=="可准备草稿","查重未通过")
@@ -160,7 +160,7 @@ def prepare(m,user,definition,folder):
                 cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,verified_names=list(names.values()))
 
 def build_claim(m,user,definition,folder,confirmation,resuming=False):
-    lines,files,base,names=validate(m,user)
+    lines,files,base,names=validate(m,user,resuming=resuming)
     key=base
     if resuming:
         # Resume must never allocate a fresh attempt, even after withdrawal.
@@ -301,7 +301,7 @@ if __name__=="__main__":
         main()
     except dedup.Submitted as e:
         print(api.encode(dict(stage="已提交",message=str(e))))
-    except Stop as e:
+    except (Stop,preflight.EntityError) as e:
         sys.exit(str(e))
     except (KeyError,TypeError,ValueError,AttributeError,OSError,InvalidOperation,subprocess.SubprocessError):
         sys.exit("请求或校验未完成。检查材料、目录、登录、权限及字段。如已尝试提交，仅查单。")

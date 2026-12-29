@@ -34,5 +34,6 @@
 先用实际付款及交易标识查重。已知替票可在 files 一并传入，真实付款用 paid，替票用 substitute。补查替票票号、开票方、票面金额和日期，按本人可见历史核对是否曾作为原票或替票使用。仅替票冲突时，说明该票不能重复使用，不要把本次实际交易说成已报销。只在材料完整核实后才进入预览。
 
 - 有替票的明细保留原始 amount 和 paid_amount，核实例外批准和原票缺失原因后填 exception_approved 与 missing_invoice_reason。每笔有 paid、usage，以及原票 invoice 或替票 substitute。原票和替票明细可在同一批次分别列出。references 放原交易标识，替票票号单独放 invoice_ref，历史 references 同时包含已核实的交易及发票标识。
+- 替票逐笔预检时，明细中同时填 employer（已核实的员工所属公司全称）和 entity（实际费用承担公司全称）。buyer 按每张票面购买方原文填。仅忽略排版空白，简称、相近名称和跨公司抬头不能互换。预检不得用飞书组织标识代替公司全称。
 - 替票文件示例为 `{"role":"substitute","path":"/资料/票.pdf","buyer":"票面实际抬头","category":"办公用品","invoice_ref":"开票方/票号","invoice_date":"2026-12-01","face_cny":"120.00","allocated_cny":"60.00","eligible_verified":true}`。标志须有核验依据。每张票仅录一次票面，分摊时各行沿用相同原件、票号和票面，allocated_cny 填该行分配额，默认全额。按实际可报上限合理分配，禁止编造金额或将一张票截成多张。
 - 同一付款截图如含多条独立成功记录，各明细的 paid 文件使用相同路径，分别填写 payment_row（截图中从 1 开始的真实记录序号）及 row_verified 为 true。必须能区分每条实付记录，只有一条付款时禁止拆分。用户已明确日期且与证据不冲突时直接沿用。

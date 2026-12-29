@@ -32,6 +32,8 @@ def validate(m,user):
     require(m["items"] and m["category"].strip() and m["reason"].strip(),"缺少明细、类别或事由")
     lines,files,refs,primary=[],{},set(),set()
     indices={}
+    tickets={}
+    payment_rows=set()
     for index,item in enumerate(m["items"]):
         if item["actor"]==item["claimant"]=="self":
             item=dict(item,actor=user["open_id"],claimant=user["open_id"],
@@ -42,7 +44,11 @@ def validate(m,user):
         if summary["stage"]=="已提交":
             raise dedup.Submitted("这笔报销已提交，"+summary["status"]+"。")
         require(summary["stage"]=="可准备草稿","查重未通过")
-        lines.append(dict(date=item["expense_date"],cny=summary["cny"],content=item["content"]))
+        content=item["content"]
+        require(isinstance(content,str) and content.strip(),"缺少真实报销内容")
+        if "actual_cny" in summary:
+            content+=f'【替票另附，原票缺失原因为{item["missing_invoice_reason"]}。实际支出{summary["actual_cny"]}元，替票分配{summary["cover_cny"]}元，本次申请{summary["cny"]}元】'
+        lines.append(dict(date=item["expense_date"],cny=summary["cny"],content=content))
         for k in item["references"]:
             ref=preflight.norm(k)
             require(ref not in refs,"批次内重复交易")
@@ -52,12 +58,33 @@ def validate(m,user):
             sha=preflight.digest(path)
             role=f["role"]
             indices.setdefault(sha,[]).append(index)
+            if role=="substitute":
+                ref=preflight.norm(f["invoice_ref"])
+                face=preflight.money(f["face_cny"])
+                original,amount,previous=tickets.get(ref,(sha,face,Decimal(0)))
+                allocated=previous+preflight.substitute_amount(f)
+                require(original==sha and amount==face and allocated<=face,"替票重复或累计分配超过票面")
+                tickets[ref]=(sha,face,allocated)
+            if role=="paid" and f.get("payment_row") is not None:
+                row=f["payment_row"]
+                require(type(row) is int and row>0 and (sha,row) not in payment_rows
+                        and f.get("row_verified") is True,"请核对付款截图内各笔交易")
+                payment_rows.add((sha,row))
             if sha in files:
-                require(role==files[sha][1]=="usage","批次内重复凭证")
+                require(role==files[sha][1],"同一凭证不可跨类别使用")
+                if role=="paid":
+                    require(len([1 for h,_ in payment_rows if h==sha])==len(indices[sha]),
+                            "同图多笔付款需核对不同交易行")
+                elif role=="substitute":
+                    require(len([1 for h,_,_ in tickets.values() if h==sha])==1,
+                            "同一替票编号不一致")
+                else:
+                    require(role=="usage","批次内重复凭证")
                 continue
             files[sha]=(path,role)
-            if role!="usage":
+            if role in ("invoice","paid"):
                 primary.add(sha)
+    require(not set(tickets) & refs,"替票与原交易标识重复")
     key=dedup.base_key(user,primary)
     names={h:attachments.label(user["name"],m["category"],lines,indices[h],role,i,path.suffix)
            for i,(h,(path,role)) in enumerate(files.items(),1)}
@@ -129,7 +156,7 @@ def prepare(m,user,definition,folder):
     created=time.time()
     stamp=digest([m,request,list(names.items()),user["tenant_key"],"verified-files-v2",prior,created,digest(nodes)])
     exclusive(receipt,dict(base=base,stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
-    return dict(stage="仅预览，未提交",nodes=len(nodes),attachments=len(files),
+    return dict(stage="仅预览，未提交",substitute_details=[line for line,item in zip(lines,m["items"]) if any(f["role"]=="substitute" for f in item["files"])],nodes=len(nodes),attachments=len(files),
                 cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,verified_names=list(names.values()))
 
 def build_claim(m,user,definition,folder,confirmation,resuming=False):

@@ -300,3 +300,110 @@ class Pilot(unittest.TestCase):
         with patch.object(api,"call",return_value=self.remote(1)):
             with self.assertRaisesRegex(w.dedup.Submitted,"第 2 笔报销已提交"):
                 w.dedup.check(dict(items=[other,item]),self.identity,self.tmp)
+
+    def alternative(self,face="120.00"):
+        import base64
+        buyer="测试抬头"
+        pin=base64.urlsafe_b64encode(hashlib.sha256(buyer.encode()).digest())
+        self.ctx.enter_context(patch.object(w.preflight,"TITLE_PIN",pin))
+        ticket=dict(self.files[0],role="substitute",buyer=buyer,category="办公用品",invoice_ref="issuer/test",
+                    eligible_verified=True,face_cny=face)
+        self.job=self.tmp/"alt"
+        self.job.mkdir(mode=0o700)
+        item=self.m["items"][0]
+        item.update(content="云服务账户充值（预付）",amount="110.00",paid_amount="110.00",
+                    exception_approved=True,missing_invoice_reason="充值未开票",files=[ticket,*self.files[1:]])
+        return item,ticket
+
+    def two_charges(self):
+        item,ticket=self.alternative()
+        self.m["items"]=[dict(item,amount=cost,paid_amount=cost,references=["cloud/"+str(i)],
+                          files=[dict(ticket,allocated_cny=cost),
+                                 dict(self.files[1],payment_row=i,row_verified=True),self.files[2]])
+                         for i,cost in enumerate(("50.00","60.00"),1)]
+
+    def test_two_charges_shared_proof(self):
+        self.two_charges()
+        self.preview=w.prepare(self.m,self.identity,self.defn,self.job)
+        self.assertEqual(self.preview["cny"],"110.00")
+        self.assertEqual(self.preview["attachments"],3)
+        self.assertEqual(len(self.preview["substitute_details"]),2)
+        names=self.preview["verified_names"]
+        self.assertEqual(len([n for n in names if n.startswith("替票_")]),1)
+        self.assertFalse("110" in names[0] or "办公费" in names[0])
+        self.assertEqual(self.live,0)
+        self.assertEqual(self.send()["attachments"],3)
+        lines=json.loads(self.req["form"])[2]["value"]
+        self.assertEqual([l[2]["value"] for l in lines],[50,60])
+        for line in lines:
+            self.assertIn("替票另附",line[0]["value"])
+            self.assertIn("云服务账户充值",line[0]["value"])
+        self.assertEqual(self.live,1)
+
+    def test_lower_amount_and_ticket_change(self):
+        item,ticket=self.alternative("85.00")
+        self.preview=w.prepare(self.m,self.identity,self.defn,self.job)
+        self.assertEqual(self.preview["cny"],"85.00")
+        self.assertEqual(item["paid_amount"],"110.00")
+        self.assertIn("实际支出110.00元",self.preview["substitute_details"][0]["content"])
+        ticket["face_cny"]="100.00"
+        self.assertRaises(api.Stop,self.send)
+        self.assertEqual(self.live,0)
+
+    def test_two_distinct_tickets(self):
+        item,ticket=self.alternative("80")
+        other=self.tmp/"other.pdf"
+        other.write_bytes(b"%PDF-1.5 other %%EOF")
+        item["files"].append(dict(ticket,invoice_ref="issuer/other",path=str(other),face_cny="45"))
+        result=w.prepare(self.m,self.identity,self.defn,self.job)
+        self.assertEqual(result["cny"],"110.00")
+        self.assertEqual(result["attachments"],4)
+        self.assertIn("分配125.00元",result["substitute_details"][0]["content"])
+
+    def test_no_upload_if_unverified(self):
+        item,ticket=self.alternative()
+        count=api.upload.call_count
+        for target,key,value in [(item,"exception_approved",False),(item,"missing_invoice_reason",""),
+                                 (ticket,"eligible_verified",False),(ticket,"buyer","错误抬头"),
+                                 (ticket,"category","餐费"),(ticket,"category","超市购物"),
+                                 (ticket,"category","住宿费"),(ticket,"category","生活用品"),
+                                 (ticket,"face_cny","0"),(ticket,"invoice_ref"," ")]:
+            with patch.dict(target,{key:value}):
+                self.assertRaises(ValueError,w.prepare,self.m,self.identity,self.defn,self.job)
+        for role in ("usage","paid"):
+            with patch.dict(item,files=[f for f in item["files"] if f["role"]!=role]):
+                self.assertRaises((api.Stop,ValueError),w.prepare,self.m,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,count)
+
+    def test_batch_repeat_payment_or_excess_allocation(self):
+        self.two_charges()
+        ticket,payment,_=self.m["items"][1]["files"]
+        for target,key,value in [(ticket,"allocated_cny","75"),(payment,"payment_row",1),
+                                 (payment,"row_verified",False),(ticket,"invoice_ref","issuer/changed")]:
+            with patch.dict(target,{key:value}):
+                self.assertRaises(api.Stop,w.prepare,self.m,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,3)
+
+    def test_active_ticket_is_not_duplicate_payment(self):
+        item,ticket=self.alternative()
+        with patch.object(api,"call",return_value=self.remote(2)):
+            with self.assertRaisesRegex(api.Stop,"替票已用于"):
+                w.prepare(self.m,self.identity,self.defn,self.job)
+        item["history"]=[dict(owner="self",references=[ticket["invoice_ref"]],sha256=[],status=1,possible_match=False)]
+        self.assertRaisesRegex(ValueError,"替票",w.preflight.inspect,item)
+        item["history"][0]["status"]="CANCELED"
+        self.assertEqual(w.preflight.inspect(item)["cny"],"110.00")
+
+    def test_actual_duplicate_first_even_without_approval(self):
+        item,ticket=self.alternative()
+        item["exception_approved"]=False
+        with patch.object(api,"call",return_value=self.remote(1,link="paid.jpg")):
+            self.assertRaises(w.dedup.Submitted,w.prepare,self.m,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,3)
+
+    def test_shared_attachment_match_does_not_identify_last_row(self):
+        self.two_charges()
+        with patch.object(api,"call",return_value=self.remote(2,link="paid.jpg")):
+            with self.assertRaisesRegex(api.Stop,"逐笔核实"):
+                w.prepare(self.m,self.identity,self.defn,self.job)
+        self.assertEqual(api.upload.call_count,3)

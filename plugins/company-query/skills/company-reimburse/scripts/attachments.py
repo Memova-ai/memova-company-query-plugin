@@ -8,7 +8,7 @@ import re
 import ssl
 import unicodedata
 
-LABELS={"invoice":"发票","paid":"付款记录","usage":"使用截图"}
+LABELS={"substitute":"替票","invoice":"发票","paid":"付款记录","usage":"使用截图"}
 LIMIT=50*1024**2
 
 def check(ok,reason):
@@ -21,6 +21,8 @@ def title(text):
     return value[:16]
 
 def label(employee,category,lines,indices,role,number,suffix):
+    if role=="substitute":
+        return f"替票_{title(employee)}_{number:02d}{suffix}"
     shared=len(indices)>1
     line=lines[indices[0]]
     item="共用" if shared else f'{indices[0]+1:02d}'

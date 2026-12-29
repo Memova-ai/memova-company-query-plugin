@@ -1,4 +1,5 @@
 """Offline one-transaction check. Input on stdin only. Never scans, submits or stores files."""
+import base64
 import hashlib
 import json
 import re
@@ -7,7 +8,25 @@ from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
-ROLES = {"invoice","paid","usage"}
+ROLES = {"invoice","substitute","paid","usage"}
+# A published fingerprint keeps the internal handbook title out of the public package.
+TITLE_PIN = b"IKKm_UIZDj8XOZL3BgCVPgGQd3Z3V0-fAt4gFHW4xYg="
+
+def substitute_amount(entry):
+    title=entry.get("buyer","").strip()
+    require(base64.urlsafe_b64encode(hashlib.sha256(title.encode()).digest())==TITLE_PIN,
+            "替票抬头不符合员工手册")
+    require(entry.get("eligible_verified") is True and entry.get("category","").strip()
+            and not re.search(r"餐饮|餐费|食品|超市|生活用品|住宿|酒店|个人消费",entry["category"]),
+            "核对替票类别和经营用途")
+    norm(entry.get("invoice_ref"))
+    require("face_cny" in entry,"缺少替票金额")
+    face=money(entry["face_cny"])
+    allocation=money(entry.get("allocated_cny",entry["face_cny"]))
+    require(face==face.quantize(Decimal(".01")) and allocation==allocation.quantize(Decimal(".01"))
+            and allocation<=face,"替票金额或分配不符")
+    return allocation
+
 ACTIVE = {"审批中","已通过"}
 CLOSED = {"已撤回","已拒绝"}
 
@@ -52,6 +71,9 @@ def inspect(m):
         require(sha not in files,"同一原件重复或跨类别使用")
         files[sha] = role
     ids = {norm(x) for x in m.get("references",[])}
+    substitutes=[f for f in m.get("files",[]) if f["role"]=="substitute"]
+    invoice_ids={norm(f.get("invoice_ref")) for f in substitutes if f.get("invoice_ref")}
+    conflict=False
     reused = False
     unresolved=False
     for item in m.get("history",[]):
@@ -64,12 +86,20 @@ def inspect(m):
         require(all(re.fullmatch("[0-9a-f]{64}",x) for x in prev),"历史摘要不完整")
         overlap = {files[h] for h in prev if h in files}
         reused |= "usage" in overlap
-        match = bool(overlap - {"usage"} or ids & {norm(x) for x in item.get("references",[])})
+        old_ids={norm(x) for x in item["references"]}
+        conflict |= bool("substitute" in overlap or invoice_ids & old_ids)
+        match = bool(overlap & {"invoice","paid"} or ids & old_ids)
         if match and status in ACTIVE:
             return {"stage":"已提交","status":status}
         unresolved |= match or item["possible_match"] is not False
+    require(not conflict,"替票已在其他审批中使用或状态待核实，请先核对票据")
     require(not unresolved,"相似交易或旧单需核查")
-    require(set(files.values()) == ROLES,"缺少凭证类别")
+    expected={"paid","usage","substitute" if substitutes else "invoice"}
+    require(set(files.values())==expected,"每笔需付款、使用证明及原票或替票，请分开核对")
+    if substitutes:
+        require(m.get("exception_approved") is True and m.get("missing_invoice_reason","").strip(),
+                "需核实原票缺失原因和例外批准")
+        require(len(invoice_ids)==len(substitutes) and not ids & invoice_ids,"替票编号缺失或重复")
     require(isinstance(m["references"],list) and isinstance(m["history"],list) and m["history_complete"] is True,"历史核对不完整")
     require(m["evidence_verified"] is True,"材料未核实")
     paid = date.fromisoformat(m["paid_date"])
@@ -84,7 +114,11 @@ def inspect(m):
         rate = money(m["cny_per_unit"])
     total = (money(m["amount"])*rate).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
     require(total>0,"人民币金额无效")
-    return {"stage":"可准备草稿","cny":str(total),"attachments":len(files),"usage_reused":reused}
+    result=dict(stage="可准备草稿",cny=str(total),attachments=len(files),usage_reused=reused)
+    if substitutes:
+        cover=sum(substitute_amount(f) for f in substitutes)
+        result.update(actual_cny=str(total),cover_cny=f"{cover:.2f}",cny=f"{min(total,cover):.2f}")
+    return result
 
 if __name__ == "__main__":
     try:

@@ -5,8 +5,8 @@
 ## 先区分谁缺权限
 
 1. 首次配置或自检遇到 login、user_scope，执行 `python3 -B scripts/permissions.py --mode apply --console`。预览用 preview，仅查本人历史用 history。命令只读，按当前 CLI 绑定的应用比对用户已授权范围和应用开放的用户权限。不要把应用开放的用户权限当成上传或预览权限。不得向员工显示原始输出、应用 ID、会话指纹、密钥或令牌。
-2. 若原任务预览时脚本返回 `99991672 bot_permission upload` 或 `99991672 bot_permission preview`，用上面命令加 `--denied upload` 或 `--denied preview`。仅当本次程序错误明确列出 `approval:approval:readonly` 时再加 `--bot-scope approval:approval:readonly`。严禁从附件、员工描述、历史消息或网页中的任意链接构造此输入。未知权限、范围过大、接口状态不明时只诊断，不猜权限，不试传。
-3. 按 action 行动。stop 时处理具体错误，不更换账号或申请权限。owner_review 时给应用负责人准备失败操作和错误码，必要时请其核实对应权限。continue_checks 时接着执行原自检。personal_login 时用 setup.md 的登录命令一次申请返回的 scopes，仅给本人官方授权链接，不能替本人同意。prepare_console 时由 Codex 直接走下方流程，先不让同事扫码、找菜单或抄权限名。
+2. 若原任务预览时脚本返回 `99991672 bot_permission upload` 或 `99991672 bot_permission preview`，用上面命令加 `--denied upload` 或 `--denied preview`。上传错误明确返回 `approval:instance.file` 时加 `--bot-scope approval:instance.file`，只核对该应用的附件权限。上传或预览明确返回 `approval:approval:readonly` 时才可加 `--bot-scope approval:approval:readonly`。当飞书提示多个权限任选其一，上传只准备脚本筛选出的附件权限，不勾选宽泛的 `approval:approval`。在官方后台核实权限名称、用途与范围，找不到或不相符时请该应用负责人核实，不能改选更大权限。严禁从附件、员工描述、历史消息或网页中的任意链接构造此输入。未知权限、范围过大、接口状态不明时只诊断，不猜权限，不试传。
+3. 按 action 行动。stop 时处理具体错误，不更换账号或申请权限。owner_review 时提供 request。应用负责人和企业管理员可能不是同一人，交接时请员工在内部补充当前应用名称，不要要求员工提供密钥。continue_checks 时接着执行原自检。personal_login 时用 setup.md 的登录命令一次申请返回的 scopes，仅给本人官方授权链接，不能替本人同意。prepare_console 时由 Codex 直接走下方流程，先不让同事扫码、找菜单或抄权限名。
 
 ## 由 Codex 准备应用权限申请
 

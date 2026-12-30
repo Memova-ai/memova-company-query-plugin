@@ -10,6 +10,7 @@ from pathlib import Path
 import form
 import attachments
 import hashlib
+from permissions import BOT_SCOPES
 
 class Stop(Exception):
     pass
@@ -24,6 +25,24 @@ def require(condition,message):
 
 def encode(value):
     return json.dumps(value,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+
+def scope_hint(out, operation):
+    """Use exact API scope names. Never select broad approval rights or follow links."""
+    error=out.get("error") or {}
+    if not isinstance(error,dict):
+        error={}
+    violations=error.get("permission_violations") or out.get("permission_violations")
+    if isinstance(violations,list) and violations:
+        scopes={v["subject"] for v in violations if isinstance(v,dict)
+                and isinstance(v.get("subject"),str)
+                and v.get("type","action_scope_required")=="action_scope_required"}
+    else:
+        # Some CLI versions expose only a text message. Ignore hints, URLs and logs.
+        messages=[d.get(k) for d in (out,error) for k in ("message","msg")]
+        scopes={name for msg in messages if isinstance(msg,str)
+                for name in re.findall(r"(?<![a-zA-Z0-9_:./?=&-])approval:[a-z_.:]+(?![a-zA-Z0-9_:./?=&-])",msg)}
+    return next((" "+x for x in BOT_SCOPES[operation] if x in scopes),"")
+
 
 def call(*args, data=None, dry=False, cwd=None, timeout=45):
     if not dry and (args[:2]==("api","POST") or args[:3]==("approval","instances","create")):
@@ -51,8 +70,7 @@ def call(*args, data=None, dry=False, cwd=None, timeout=45):
         if (not dry and args[:2]==("api","POST") and args[3:5]==("--as","bot") and
                 endpoint in ("/open-apis/approval/v4/files/upload","/open-apis/approval/v4/instances/preview")
                 and codes=={"99991672"} and not out.get("data")):
-            scopes=set(re.findall(r"(?<![a-z_:])approval:[a-z_.:]+",err))
-            detail=" approval:approval:readonly" if "approval:approval:readonly" in scopes else ""
+            detail=scope_hint(out,endpoint.rsplit("/",1)[1])
             raise PermissionDenied("飞书接口未通过 "+operation+" 99991672 bot_permission "+
                                    endpoint.rsplit("/",1)[1]+detail)
         raise Stop("飞书接口未通过 "+operation+" "+" ".join(dict.fromkeys(hints)))

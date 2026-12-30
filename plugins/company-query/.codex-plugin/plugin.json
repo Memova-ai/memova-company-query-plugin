@@ -1,6 +1,6 @@
 {
   "name": "company-query-preview",
-  "version": "2.0.4-beta.1",
+  "version": "2.0.5-beta.1",
   "description": "Memova 产品查询、制度查询与本人飞书报销。",
   "author": {
     "name": "Memova",
@@ -31,6 +31,9 @@
       "今天产品更新了什么？",
       "我要报销。"
     ],
-    "brandColor": "#3366FF"
+    "brandColor": "#536ECB",
+    "brandColorDark": "#A6BCFF",
+    "composerIcon": "./assets/composer.svg",
+    "logo": "./assets/logo.svg"
   }
 }

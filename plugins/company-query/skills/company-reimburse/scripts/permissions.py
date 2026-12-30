@@ -11,6 +11,8 @@ import doctor
 
 # Never infer tenant permissions from auth scopes (which only lists user scopes).
 BOT_READ = "approval:approval:readonly"
+BOT_FILE = "approval:instance.file"
+BOT_SCOPES = {"upload":(BOT_FILE,BOT_READ), "preview":(BOT_READ,)}
 OPERATIONS = {"upload":"上传报销附件","preview":"预览报销审批流程"}
 
 
@@ -44,9 +46,11 @@ def inspect(mode="apply", denied=None, bot_scope=None, console=False,
     result=dict(session=session,company_verified=signed)
     if denied:
         check(signed and mode!="history" and denied in OPERATIONS,"verify_identity")
-        if bot_scope!=BOT_READ:
-            return dict(result,action="owner_review",operation=denied,code=99991672)
-        missing=[BOT_READ]
+        if bot_scope not in BOT_SCOPES[denied]:
+            return dict(result,action="owner_review",operation=denied,code=99991672,
+                        request=f"当前飞书应用{OPERATIONS[denied]}被拒（99991672）。请核实该应用的应用身份权限和已发布版本，按接口实际缺项处理。")
+        result["operation"]=denied
+        missing=[bot_scope]
         kind="tenant"
         reason=OPERATIONS[denied]
     else:
@@ -84,7 +88,7 @@ def main():
     p.add_argument("--console",action="store_true")
     p.add_argument("--expected",help="previous session fingerprint")
     p.add_argument("--denied",choices=OPERATIONS)
-    p.add_argument("--bot-scope",choices=[BOT_READ])
+    p.add_argument("--bot-scope",choices=[BOT_READ,BOT_FILE])
     args=p.parse_args()
     try:
         cli_path.bind()

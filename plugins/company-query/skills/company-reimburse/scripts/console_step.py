@@ -4,7 +4,7 @@ import sys
 from urllib.parse import urlsplit
 
 from doctor import SCOPES
-from permissions import BOT_READ
+from permissions import BOT_SCOPES
 
 
 def next_step(plan, page):
@@ -12,7 +12,10 @@ def next_step(plan, page):
         return "stop"
     identity=plan.get("identity")
     needed=plan.get("missing")
-    allowed={"tenant":(BOT_READ,), "user":SCOPES}.get(identity,())
+    allowed={"tenant":BOT_SCOPES.get(plan.get("operation"),()), "user":SCOPES}.get(identity,())
+    if identity=="tenant" and (plan.get("company_verified") is not True or
+                                not isinstance(needed,list) or len(needed)!=1):
+        return "stop"
     if not needed or not isinstance(needed,list) or any(x not in allowed for x in needed):
         return "stop"
     target=urlsplit(plan["target"])

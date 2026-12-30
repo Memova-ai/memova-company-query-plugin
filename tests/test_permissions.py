@@ -159,3 +159,45 @@ class FirstRun(Employee,unittest.TestCase):
         with self.assertRaisesRegex(api.Stop,"禁止批量重传"):
             self.preview("--after-permission")
         self.assertEqual(self.requests,1)
+
+    def test_attachment_permission_is_preferred_then_resume(self):
+        self.granted=list(doctor.SCOPES)
+        old=self.cli
+        def denied(cmd,**kw):
+            if "--file" in cmd and "--dry-run" not in cmd:
+                error=dict(code=99991672,permission_violations=[
+                    dict(type="action_scope_required",subject=x)
+                    for x in ("approval:approval","approval:instance.file")])
+                return subprocess.CompletedProcess(cmd,1,b"",json.dumps(dict(ok=False,error=error)).encode())
+            return old(cmd,**kw)
+        with patch.object(subprocess,"run",side_effect=denied):
+            with self.assertRaisesRegex(api.Stop,"99991672 bot_permission upload approval:instance.file") as exc:
+                self.preview()
+        self.assertNotIn("approval:approval",str(exc.exception))
+        self.assertFalse(self.store)
+        plan=self.plan(denied="upload",bot_scope=perm.BOT_FILE)
+        self.assertEqual(plan["missing"],["approval:instance.file"])
+        self.assertEqual(plan["identity"],"tenant")
+        self.assertEqual(self.page(plan,identity="tenant",selected=plan["missing"]),"request_final_confirmation")
+        self.assertEqual(self.page(plan,identity="tenant",selected=["approval:approval"]),"stop")
+        self.assertEqual(self.page(plan,identity="tenant",manager=False),"owner_handoff")
+        self.assertEqual(self.preview("--after-permission")["attachments"],3)
+        self.assertEqual(self.requests,3)
+        self.assertFalse(list(self.home.rglob("*.attempt")))
+
+    def test_attachment_scope_is_not_a_preview_grant(self):
+        self.assertEqual(self.plan(denied="preview",bot_scope=perm.BOT_FILE)["action"],"owner_review")
+        plan=self.plan(denied="upload",bot_scope=perm.BOT_FILE)
+        self.assertEqual(self.page(dict(plan,operation="preview"),identity="tenant"),"stop")
+        self.assertEqual(self.page(dict(plan,company_verified=False),identity="tenant"),"stop")
+
+    def test_exact_attachment_hint_only(self):
+        msg="One of the following scopes is required: [approval:instance.file, approval:approval]"
+        self.assertEqual(api.scope_hint(dict(msg=msg),"upload")," "+perm.BOT_FILE)
+        self.assertEqual(api.scope_hint(dict(error=dict(message=msg)),"preview"),"")
+        for value in ("approval:approval","approval:instance.file:write","approval:instance.files",
+                      "approval:instance.file_other","?q=approval:instance.file"):
+            self.assertEqual(api.scope_hint(dict(msg=value),"upload"),"")
+        self.assertEqual(api.scope_hint(dict(error=dict(helps=[dict(url=msg)])),"upload"),"")
+        self.assertEqual(api.scope_hint(dict(msg=msg,error=dict(permission_violations=[
+            dict(subject="approval:approval")])),"upload"),"")

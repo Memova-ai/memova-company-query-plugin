@@ -73,3 +73,19 @@ class PreviewBoundary(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+class IconAssets(unittest.TestCase):
+    def test_test_marketplace_icons(self):
+        from xml.etree import ElementTree as ET
+        ui=json.loads((PLUGIN/'.codex-plugin/plugin.json').read_text())['interface']
+        self.assertNotEqual(ui['composerIcon'],ui['logo'])
+        for field in ('logo','composerIcon'):
+            asset=(PLUGIN/ui[field]).resolve()
+            self.assertEqual(asset.parent,PLUGIN/'assets')
+            self.assertLess(asset.stat().st_size,5*1024*1024)
+            root=ET.parse(asset).getroot()
+            self.assertEqual(root.get('viewBox'),'0 0 1024 1024')
+            for node in root.iter():
+                self.assertIn(node.tag.split('}')[-1],{'svg','title','defs','linearGradient',
+                              'stop','g','rect','path','circle'})
+                self.assertFalse(any('href' in k or k.startswith('on') for k in node.attrib))

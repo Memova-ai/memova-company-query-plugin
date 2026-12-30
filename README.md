@@ -1,6 +1,6 @@
 # 公司查询 2.0 测试版
 
-本分支为 `preview-v2`，版本为 `2.0.4-beta.1`。正式版继续从 [main](https://github.com/Memova-ai/memova-company-query-plugin/tree/main) 安装。两个版本有各自的市场标识和插件名称。
+本分支为 `preview-v2`，版本为 `2.0.5-beta.1`。正式版继续从 [main](https://github.com/Memova-ai/memova-company-query-plugin/tree/main) 安装。两个版本有各自的市场标识和插件名称。
 
 ## 把这句话发给 Codex
 

@@ -15,7 +15,7 @@
 
 1. 优先使用 Codex 自带或已安装的 Python 3.9+。本版固定使用已验证的飞书 CLI 1.0.101。系统仅有旧版或其他版本时也会报告 cli_missing。办理时遇到该项，直接执行 `python3 -B scripts/install_cli.py --install-missing`。仅为当前用户从飞书 CLI 官方 GitHub 发布页下载指定版本，按随附 SHA-256 校验。无全局安装、无提权、不改 shell 配置，保留系统 CLI。优先使用 Codex 个人工具目录的专用版本，不改全局 PATH。禁止临时回退旧版上传。后续所有文档中的 lark-cli 命令都使用 `python3 -B scripts/cli_path.py` 返回的可执行文件绝对路径，按参数数组执行。下载失败先查网络，校验失败停止并提示管理员，不换来源或跳过校验。
 2. CLI 就绪后，实际办理或明确要求准备时若 company_policy_missing，自动执行 `python3 -B scripts/provision.py --from-feishu`。此命令使用当前生效的飞书应用，核对本人、组织和可发起的「报销申请」，比对公司组织和指定表单指纹并检查字段后生成最小配置。只检查环境时不得执行此命令。没有飞书应用、平台不符或应用不可验证时直接指出管理员需核实已批准的应用配置，不反复登录，不另建应用。
-3. 仅返回 login 或 user_scope 时，按下方方式引导本人完成一次飞书授权，完成后重新运行上一步并复检。授权范围由本次任务决定。遇 approval_missing_or_ambiguous、approval_mismatch、catalog_unverified 时停止，请管理员核实本人可发起范围、定义和表单版本。现有配置异常时保留原文件。若管理员已明确预置受管配置，可用 `python3 -B scripts/provision.py --managed` 导入。不得从对话或通用 SharePoint 取配置。
+3. 仅返回 login 或 user_scope 时，先按[权限代办](permissions.md)区分应用缺项和个人授权，只有 personal_login 时引导本人授权，完成后重新运行上一步并复检。授权范围由本次任务决定。遇 approval_missing_or_ambiguous、approval_mismatch、catalog_unverified 时停止，请管理员核实本人可发起范围、定义和表单版本。现有配置异常时保留原文件。若管理员已明确预置受管配置，可用 `python3 -B scripts/provision.py --managed` 导入。不得从对话或通用 SharePoint 取配置。
 4. apply 自检通过且核对无误后，按 submit.md 预览。实际办理只需本人一次最终确认。
 5. 失败时给一个明确的下一步。本人需做的只列本人动作，管理员项给可转交的简短说明。已给过同一提示且条件没变时不要重新发起登录、安装或上传。等待期间可整理已有材料和缺项。不使用桌面代填。
 
@@ -24,7 +24,7 @@
 - skill_incomplete 或新版入口缺失。仅在公司已发布含“员工报销”的插件时，提示更新该插件并在新会话重新检查。尚未开放时直接提示使用飞书“审批 → 报销申请”。不要安装旧市场版或覆盖已有配置。
 - runtime、cli_missing。纯检查只报告缺项，说明可能是现有版本不兼容。实际办理或配置时按首次准备自动补齐 CLI。如果没有支持的 Python、下载工具、可用网络或设备管理策略不允许安装，给管理员列出具体原因。不要让员工执行终端命令。
 - app_config_required、app_missing、brand_mismatch、app_unverified、auth_unavailable。先检查网络和公司飞书配置，无法验证时保留当前配置。管理员核实公司应用及能否以应用身份访问审批上传和流程预览。允许员工使用各自配置的飞书应用。品牌必须为 feishu。不能让员工自行新建应用或领用共享密钥。应用配置和用户登录同时缺失时先处理应用。
-- login、user_scope。本人用公司飞书账号完成登录授权。只查历史需要 approval:approval:read、approval:instance:read，办理及预览还需 approval:instance:write（用于创建请求模拟和本人确认后的提交）。已确认当前应用可用且本次所需应用身份有效后，使用 `lark-cli auth login --scope "approval:approval:read approval:instance:read approval:instance:write" --no-wait --json`（按任务删去不需要的范围）。仅向本人展示官方登录链接，不在日志或聊天中输出设备码或原始响应；按本机 CLI 帮助在本地安全完成登录。若公司应用未开放该范围，给管理员缺失的具体 scope。不能反复让员工登录。
+- login、user_scope。先执行[权限代办](permissions.md)，能代办的直接准备。只查历史需要 approval:approval:read、approval:instance:read，办理及预览还需 approval:instance:write（用于创建请求模拟和本人确认后的提交）。已确认当前应用可用且本次所需应用身份有效后，使用 `lark-cli auth login --scope "approval:approval:read approval:instance:read approval:instance:write" --no-wait --json`（按任务删去不需要的范围）。仅向本人展示官方登录链接，不在日志或聊天中输出设备码或原始响应；按本机 CLI 帮助在本地安全完成登录。应用未开放时先按权限代办流程处理。不能反复让员工登录。
 - identity_mismatch 仅指飞书用户校验未通过，要求本人核对飞书身份。绝不因此让用户操作 Microsoft 连接。
 - schema、access、history。仅向管理员报告出错的表单或操作，核实公司应用可用范围、本人发起权限及单人收款人控件。cli_error、unverified 等未知错误先查 CLI 版本和网络，不推断必须扩大授权。
 
@@ -40,7 +40,7 @@ doctor.py 在检查飞书前先执行本机旧版检测。仅检查入口时直�
 - 旧版已提交或可能提交的同一笔，先查可见记录。命中同一笔在审或已通过的记录就直接说已提交并结束。已撤回或已拒绝可重新办理。旧版银行账户表单不得套用新人名控件重提。无法确认、存在未保存旧草稿、待提交同名冲突时保留原状，先核对。旧版预览指纹、缓存和登录凭据不跨版本复制。新申请在新版重新核验原件。
 - 多人共用设备也只查当前系统用户的安装范围。仅反馈必要的版本及建议，不能向他人发送路径、配置、令牌、业务材料或完整日志。仅在员工明确要求且最终确认具体旧版后才考虑停用，本流程不执行停用。
 
-应用权限以实际返回为准。用户授权通过无法证明应用能上传或预览。若应用上传或预览失败，告知失败步骤及飞书给出的权限名或错误码，请应用负责人核实，勿要求员工反复扫码。上传结果不明时保留记录，先核实再操作。查重、本人确认、验单要求不变。
+应用权限以实际返回为准。用户授权通过无法证明应用能上传或预览。应用上传或预览明确被拒时按[权限代办](permissions.md)准备申请，勿要求员工反复扫码。上传结果不明时保留记录，先核实再操作。查重、本人确认、验单要求不变。
 
 ## 公司配置
 

@@ -103,7 +103,7 @@ def history_state(rows=None):
         rows=dedup.records()
     return digest({code:item["instance_status"] for code,item in rows.items()})
 
-def prepare(m,user,definition,folder):
+def prepare(m,user,definition,folder,*,after_permission=False):
     base,key,rows=dedup.check(m,user,folder.parent)
     lines,files,verified,names=validate(m,user)
     require(verified==base,"查重后凭证变化")
@@ -129,7 +129,17 @@ def prepare(m,user,definition,folder):
                     0<=time.time()-saved["time"]<=1800,"已上传批次变化，需重新核对")
             codes.append(saved["code"])
             continue
-        require(not marker.exists(),"上次上传结果不明，请核实，禁止批量重传")
+        denial=folder/(key+f".{i}.denied")
+        if marker.exists():
+            require(after_permission and denial.is_file() and not denial.is_symlink()
+                    and not marker.is_symlink(),"上次上传结果未核实，禁止批量重传")
+            record=dict(batch=batch,sha=sha)
+            require(json.loads(marker.read_text())==record==json.loads(denial.read_text()),
+                    "批次或应用已变化，不可续传")
+            marker=folder/(key+f".{i}.retry")
+            require(not marker.exists(),"已重试，先核实权限和上传结果")
+        else:
+            require(not denial.exists(),"权限记录不完整，停止")
         with tempfile.TemporaryDirectory(dir=folder) as tmp:
             copy=Path(tmp)/names[sha]
             with copy.open("xb") as f:
@@ -138,6 +148,8 @@ def prepare(m,user,definition,folder):
             try:
                 code=api.upload(copy)
             except Exception as exc:
+                if isinstance(exc,api.PermissionDenied) and marker.suffix==".upload":
+                    exclusive(denial,dict(batch=batch,sha=sha))
                 reason=str(exc) if isinstance(exc, Stop) else "上传或回验未完成"
                 raise Stop(f"第 {i+1} 份{attachments.LABELS[files[sha][1]]}未通过，{reason}，未提交") from None
             require(preflight.digest(path)==sha==preflight.digest(copy),"上传时文件变化")
@@ -267,7 +279,10 @@ def main():
     parser.add_argument("--job",type=Path,required=True)
     parser.add_argument("--confirmation")
     parser.add_argument("--instance")
+    parser.add_argument("--after-permission",action="store_true",
+                        help="Resume an explicitly denied upload once, after access is restored")
     args=parser.parse_args()
+    require(not args.after_permission or args.action=="preview","仅预览支持权限恢复")
     require(not args.instance or args.action=="resume","仅续办可指定单号")
     folder=args.job
     require(folder.is_absolute() and folder.resolve()==folder and folder.is_dir() and not folder.is_symlink() and
@@ -292,7 +307,7 @@ def main():
     definition=form.read()
     form.inspect(definition)
     if args.action=="preview":
-        result=prepare(m,user,definition,folder)
+        result=prepare(m,user,definition,folder,after_permission=args.after_permission)
     elif args.action=="resume":
         result=resume(m,user,definition,folder,args.instance)
     else:

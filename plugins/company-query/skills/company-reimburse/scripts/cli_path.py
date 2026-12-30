@@ -46,15 +46,38 @@ _user = None
 def command():
     return [executable()] + (["--profile",_profile] if _profile else [])
 
+class ProfileMismatch(ValueError):
+    """The old implicit CLI invocation and the selected profile disagree."""
+
+
+def default_status():
+    import json
+    raw=subprocess.run([executable(),"auth","status","--json"],capture_output=True,
+                       timeout=20,check=True).stdout
+    status=json.loads(raw)
+    return (status["appId"],status.get("brand"),
+            ((status.get("identities") or {}).get("user") or {}).get("openId"))
+
+
 def bind():
     import json
     global _profile, _app, _user
+    _profile=_app=_user=None
     rows=json.loads(subprocess.run([executable(),"profile","list"],capture_output=True,
                                     timeout=20,check=True).stdout)
     effective=[r for r in rows if r.get("effective") is True]
+    if not rows:
+        raise ProfileMismatch("app_config_required")
     if len(effective)!=1 or not effective[0].get("name") or not effective[0].get("appId"):
         raise ValueError("profile_unverified")
-    _profile,_app,_user=effective[0]["name"],effective[0]["appId"],None
+    # 2.0.1 used the implicit CLI identity. Never silently upload through a
+    # different app/profile, even if the second account has the same display name.
+    app,brand,uid=default_status()
+    if brand!="feishu":
+        raise ProfileMismatch("brand_mismatch")
+    if app!=effective[0]["appId"]:
+        raise ProfileMismatch("profile_mismatch")
+    _profile,_app,_user=effective[0]["name"],app,uid
 
 def match(status):
     global _user
@@ -79,4 +102,5 @@ def current():
     if not _profile or not _user:
         return False
     status=subprocess.run([*command(),"auth","status","--json"],capture_output=True,timeout=20,check=True)
-    return match(json.loads(status.stdout))
+    return (match(json.loads(status.stdout)) and
+            default_status()==(_app,"feishu",_user))

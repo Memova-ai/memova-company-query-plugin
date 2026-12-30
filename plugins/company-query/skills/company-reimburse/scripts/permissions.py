@@ -46,6 +46,8 @@ def inspect(mode="apply", denied=None, bot_scope=None, console=False,
     result=dict(session=session,company_verified=signed)
     if denied:
         check(signed and mode!="history" and denied in OPERATIONS,"verify_identity")
+        check(cli_path.current(),"app_changed")
+        result["legacy_app"]=company_policy.read(app_hint=cli_path.binding()) or "unknown"
         if bot_scope not in BOT_SCOPES[denied]:
             return dict(result,action="owner_review",operation=denied,code=99991672,
                         request=f"当前飞书应用{OPERATIONS[denied]}被拒（99991672）。请核实该应用的应用身份权限和已发布版本，按接口实际缺项处理。")
@@ -93,7 +95,7 @@ def main():
     try:
         cli_path.bind()
         result=inspect(**vars(args))
-    except doctor.Issue as e:
+    except (doctor.Issue,cli_path.ProfileMismatch) as e:
         result=dict(action="stop",issue=str(e))
     except (KeyError,TypeError,ValueError,AttributeError,OSError,subprocess.SubprocessError):
         result=dict(action="stop",issue="unverified")

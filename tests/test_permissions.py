@@ -134,9 +134,10 @@ class FirstRun(Employee,unittest.TestCase):
     def test_retry_bounded(self):
         self.granted=list(doctor.SCOPES)
         self.fault="upload"
-        for _ in range(2):
-            with self.assertRaisesRegex(api.Stop,"bot_permission"):
-                self.preview("--after-permission")
+        with self.assertRaisesRegex(api.Stop,"bot_permission"):
+            self.preview()
+        with self.assertRaisesRegex(api.Stop,"已重试仍被拒"):
+            self.preview("--after-permission")
         with self.assertRaisesRegex(api.Stop,"已重试"):
             self.preview("--after-permission")
         self.assertEqual(self.requests,2)
@@ -201,3 +202,121 @@ class FirstRun(Employee,unittest.TestCase):
         self.assertEqual(api.scope_hint(dict(error=dict(helps=[dict(url=msg)])),"upload"),"")
         self.assertEqual(api.scope_hint(dict(msg=msg,error=dict(permission_violations=[
             dict(subject="approval:approval")])),"upload"),"")
+
+    def test_upgrade_existing_app_stays_ready_without_grant(self):
+        import company_policy as policy
+        import provision
+        self.granted=list(doctor.SCOPES)
+        original=policy.encode(dict(json.loads(self.config),allowed_apps=[base.digest(self.app.encode())]))
+        self.path.write_bytes(original)
+        with patch.object(provision,"LEGACY_PROFILE_PIN",policy.fingerprint(original)), \
+             patch.object(perm,"inspect",side_effect=AssertionError("no application needed")):
+            self.assertEqual(self.preview()["attachments"],3)
+        self.assertEqual(self.path.read_bytes(),original)
+        self.assertEqual(self.routes,[self.app])
+        self.assertEqual(policy.read(app_hint=cli_path.binding()),"listed")
+        self.assertNotIn("allowed_apps",policy.read())
+
+    def test_default_and_bound_app_disagree_before_upload(self):
+        self.granted=list(doctor.SCOPES)
+        self.default_app="cli_another"
+        with self.assertRaisesRegex(api.Stop,"profile_mismatch"):
+            self.preview()
+        self.assertEqual(self.requests,0)
+        self.assertFalse(self.store)
+
+    def test_explicit_profile_is_another_employee(self):
+        self.granted=list(doctor.SCOPES)
+        self.default_uid="ou_stranger"
+        with self.assertRaisesRegex(api.Stop,"app_changed"):
+            self.preview()
+        self.assertEqual(self.requests,0)
+
+    def test_default_changed_after_first_upload(self):
+        self.granted=list(doctor.SCOPES)
+        original=self.cli
+        def change(cmd,**kw):
+            response=original(cmd,**kw)
+            if self.store:
+                self.default_app="cli_other"
+            return response
+        with patch.object(subprocess,"run",side_effect=change):
+            with self.assertRaisesRegex(api.Stop,"app_changed"):
+                self.preview()
+        self.assertEqual(len(self.store),1)
+
+    def test_raw_denial_opens_only_minimum_plan_then_reuses_batch(self):
+        self.granted=list(doctor.SCOPES)
+        original=self.cli
+        def deny(cmd,**kw):
+            if "--file" in cmd and "--dry-run" not in cmd and len(self.store)==1:
+                out=dict(code=99991672,msg="requires [approval:approval, approval:instance.file]",
+                         error={"log_id":"SENSITIVE_TEST_LOG"})
+                return subprocess.CompletedProcess(cmd,0,json.dumps(out).encode(),b"")
+            return original(cmd,**kw)
+        with patch.object(subprocess,"run",side_effect=deny):
+            with self.assertRaises(api.PermissionDenied) as exc:
+                self.preview()
+        plan=exc.exception.plan
+        self.assertEqual(plan["action"],"prepare_console")
+        self.assertEqual(plan["missing"],[perm.BOT_FILE])
+        self.assertEqual(plan["legacy_app"],"unknown")
+        self.assertNotIn("SENSITIVE_TEST_LOG",str(plan))
+        self.assertNotIn("approval:approval",str(plan))
+        self.assertEqual(self.page(plan,identity="tenant",pending=True),"wait_for_review")
+        self.assertEqual(self.page(plan,identity="tenant",enabled=[perm.BOT_FILE]),"recheck")
+        self.assertEqual(len(self.store),1)
+        self.assertEqual(self.preview("--after-permission")["attachments"],3)
+        self.assertEqual(len(self.store),3)
+        self.assertFalse(list(self.home.rglob("*.attempt")))
+
+    def test_denial_cannot_apply_for_changed_profile(self):
+        self.granted=list(doctor.SCOPES)
+        self.fault="upload"
+        original=self.cli
+        def change(cmd,**kw):
+            response=original(cmd,**kw)
+            if self.requests:
+                self.default_app="cli_other"
+            return response
+        with patch.object(subprocess,"run",side_effect=change):
+            with self.assertRaises(api.PermissionDenied) as exc:
+                self.preview()
+        self.assertEqual(exc.exception.plan,dict(action="stop",issue="app_changed"))
+
+    def test_do_not_reapply_for_unknown_or_broad_scope(self):
+        self.granted=list(doctor.SCOPES)
+        self.fault="upload"
+        with self.assertRaises(api.PermissionDenied) as exc:
+            self.preview()
+        self.assertEqual(exc.exception.plan["action"],"owner_review")
+        self.assertNotIn("target",exc.exception.plan)
+        self.assertFalse(self.store)
+
+    def test_conflicting_success_is_not_safe_to_retry(self):
+        self.granted=list(doctor.SCOPES)
+        original=self.cli
+        def inconsistent(cmd,**kw):
+            if "--file" in cmd and "--dry-run" not in cmd:
+                out=dict(ok=True,code=99991672,msg="approval:instance.file")
+                return subprocess.CompletedProcess(cmd,0,json.dumps(out).encode(),b"")
+            return original(cmd,**kw)
+        with patch.object(subprocess,"run",side_effect=inconsistent):
+            with self.assertRaises(api.Stop) as exc:
+                self.preview()
+        self.assertNotIsInstance(exc.exception,api.PermissionDenied)
+        self.assertFalse(list(self.home.rglob("*.denied")))
+        with self.assertRaisesRegex(api.Stop,"禁止批量重传"):
+            self.preview("--after-permission")
+
+    def test_existing_grant_investigate_release_instead_of_reapplying(self):
+        plan=self.plan(denied="upload",bot_scope=perm.BOT_FILE)
+        self.assertEqual(self.page(plan,identity="tenant",enabled=["approval:approval"]),"verify_release")
+        self.assertEqual(self.page(plan,identity="tenant",enabled=["approval:approval"],
+                                   selected=[perm.BOT_FILE]),"stop")
+
+    def test_resume_flag_does_not_upload_a_fresh_batch(self):
+        self.granted=list(doctor.SCOPES)
+        with self.assertRaisesRegex(api.Stop,"没有原单明确拒绝记录"):
+            self.preview("--after-permission")
+        self.assertEqual(self.requests,0)

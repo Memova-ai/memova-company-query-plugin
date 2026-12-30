@@ -11,6 +11,8 @@ import subprocess
 import sys
 import time
 import dedup
+import doctor
+import permissions
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 import approval_api as api
@@ -119,6 +121,9 @@ def prepare(m,user,definition,folder,*,after_permission=False):
     prior=history_state(rows)
     codes=[]
     batch=digest([cli_path.binding(),m,user["open_id"],user["tenant_key"],list(names.items()),prior])
+    if after_permission:
+        require(any((folder/(key+f".{i}.denied")).is_file() for i in range(len(files))),
+                "没有原单明确拒绝记录，禁止批量重传")
     for i,(sha,(path,_)) in enumerate(files.items()):
         same_user(user)
         marker=folder/(key+f".{i}.upload")
@@ -150,6 +155,10 @@ def prepare(m,user,definition,folder,*,after_permission=False):
             except Exception as exc:
                 if isinstance(exc,api.PermissionDenied) and marker.suffix==".upload":
                     exclusive(denial,dict(batch=batch,sha=sha))
+                    raise api.PermissionDenied(f"第 {i+1} 份{attachments.LABELS[files[sha][1]]}未通过，{exc}，未提交",
+                                               exc.operation,exc.scope) from None
+                if isinstance(exc,api.PermissionDenied):
+                    raise Stop("已重试仍被拒，核对已发布版本和权限，不重复申请或上传") from None
                 reason=str(exc) if isinstance(exc, Stop) else "上传或回验未完成"
                 raise Stop(f"第 {i+1} 份{attachments.LABELS[files[sha][1]]}未通过，{reason}，未提交") from None
             require(preflight.digest(path)==sha==preflight.digest(copy),"上传时文件变化")
@@ -293,8 +302,10 @@ def main():
         require(any(folder.glob("*.json")),"无预览，未提交")
     m=json.load(sys.stdin)
     # A direct invocation must not bypass the same first-run identity checks.
-    import doctor
-    cli_path.bind()
+    try:
+        cli_path.bind()
+    except cli_path.ProfileMismatch as exc:
+        raise Stop(str(exc)+"，请复核飞书配置，未切换应用") from None
     readiness=doctor.check({"check":"history","preview":"preview"}.get(args.action,"apply"))
     require(not readiness["issues"],"预检未通过 "+",".join(readiness["issues"]))
     user=api.identity()
@@ -307,7 +318,20 @@ def main():
     definition=form.read()
     form.inspect(definition)
     if args.action=="preview":
-        result=prepare(m,user,definition,folder,after_permission=args.after_permission)
+        try:
+            result=prepare(m,user,definition,folder,after_permission=args.after_permission)
+        except api.PermissionDenied as exc:
+            # Keep diagnosis in this process, bound to the original app + user.
+            # The CLI adapter emits only a private action plan, never raw API text.
+            try:
+                plan=permissions.inspect(mode="preview",denied=exc.operation,
+                                         bot_scope=exc.scope,console=True)
+            except doctor.Issue as issue:
+                plan=dict(action="stop",issue=str(issue))
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,subprocess.SubprocessError):
+                plan=dict(action="stop",issue="unverified")
+            exc.plan=plan
+            raise
     elif args.action=="resume":
         result=resume(m,user,definition,folder,args.instance)
     else:
@@ -320,6 +344,10 @@ if __name__=="__main__":
         main()
     except dedup.Submitted as e:
         print(api.encode(dict(stage="已提交",message=str(e))))
+    except api.PermissionDenied as e:
+        if hasattr(e,"plan"):
+            print(api.encode(dict(stage="权限受阻，未提交",permission_plan=e.plan)))
+        sys.exit(str(e))
     except (Stop,preflight.EntityError) as e:
         sys.exit(str(e))
     except (KeyError,TypeError,ValueError,AttributeError,OSError,InvalidOperation,subprocess.SubprocessError):

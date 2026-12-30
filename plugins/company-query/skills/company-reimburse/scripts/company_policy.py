@@ -29,7 +29,7 @@ def matches(tenant_hash,code):
             fingerprint(profile(tenant_hash,code))==PROFILE_PIN)
 
 
-def read():
+def read(*,app_hint=None):
     home=Path(os.environ.get("CODEX_HOME",Path.home()/".codex")).expanduser()
     path=home/"company-reimburse.json"
     try:
@@ -55,6 +55,12 @@ def read():
             apps=data["allowed_apps"]
             if not isinstance(apps,list) or not apps or not all(re.fullmatch("[0-9a-f]{64}",a) for a in apps):return {}
         elif data["organization"]!="verified-feishu-tenant":return {}
+        if app_hint is not None:
+            # Diagnostic only. An old allowlist is not proof of past use or a
+            # reason to switch apps, reject an employee or supply credentials.
+            if "allowed_apps" not in data:
+                return "unknown"
+            return "listed" if app_hint in apps else "not_listed"
         return {k:data[k] for k in required}
     except (OSError,ValueError,KeyError,TypeError,AttributeError):
         return {}

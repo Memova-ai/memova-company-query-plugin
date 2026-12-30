@@ -36,6 +36,10 @@ def next_step(plan, page):
     chosen=page.get("selected")
     if not isinstance(enabled,list) or not isinstance(chosen,list):
         return "stop"
+    # A denial despite existing coverage needs a version / identity check.
+    # Do not ask for a second grant, even if a narrower option exists.
+    if identity=="tenant" and "approval:approval" in enabled:
+        return "verify_release" if not chosen else "stop"
     left=set(needed)-set(enabled)
     if not set(chosen)<=left:
         return "stop"

@@ -131,7 +131,16 @@ if __name__=="__main__":
     parser.add_argument("--workspace",type=Path,default=Path.cwd())
     args=parser.parse_args()
     inventory=compat.inventory(args.workspace)
-    report=check(args.mode)
+    try:
+        if POLICY and cli_path.locate():
+            cli_path.bind()
+        report=check(args.mode)
+        if cli_path.binding() and not report["issues"]:
+            report["legacy_app"]=company_policy.read(app_hint=cli_path.binding()) or "unknown"
+    except cli_path.ProfileMismatch as exc:
+        report=dict(mode=args.mode,issues=[str(exc)],verified=[],untested=[])
+    except (ValueError,KeyError,AttributeError,TypeError,OSError,subprocess.SubprocessError):
+        report=dict(mode=args.mode,issues=["profile_unverified"],verified=[],untested=[])
     report["compatibility"]=inventory
     print(json.dumps(report,ensure_ascii=False))
     sys.exit(2 if report["issues"] else 0)

@@ -16,7 +16,11 @@ class Stop(Exception):
     pass
 
 class PermissionDenied(Stop):
-    """Explicit Feishu rejection before an upload or preview was accepted."""
+    """Only raised for an explicit denial, never for a transport failure."""
+    def __init__(self,message,operation,scope):
+        super().__init__(message)
+        self.operation=operation
+        self.scope=scope
 
 
 def require(condition,message):
@@ -59,7 +63,9 @@ def call(*args, data=None, dry=False, cwd=None, timeout=45):
         out=json.loads(raw[raw.index("{"):])
     except ValueError:
         raise Stop("CLI 未返回可核实的响应") from None
-    if result.returncode or out.get("ok") is False or out.get("error"):
+    require(isinstance(out,dict),"CLI 未返回可核实的响应")
+    if (result.returncode or out.get("ok") is False or out.get("error")
+            or out.get("code") not in (None,0,"0")):
         err=encode(out.get("error",out))
         hints=re.findall(r'approval:[a-z_.:]+|\b[0-9]{5,9}\b',err)
         operation={"/open-apis/approval/v4/files/upload":"应用身份上传审批附件",
@@ -69,10 +75,13 @@ def call(*args, data=None, dry=False, cwd=None, timeout=45):
         endpoint=args[2]
         if (not dry and args[:2]==("api","POST") and args[3:5]==("--as","bot") and
                 endpoint in ("/open-apis/approval/v4/files/upload","/open-apis/approval/v4/instances/preview")
-                and codes=={"99991672"} and not out.get("data")):
+                and codes=={"99991672"} and out.get("ok") is not True
+                and out.get("data") in (None,{})
+                and isinstance(error,dict) and error.get("data") in (None,{})):
             detail=scope_hint(out,endpoint.rsplit("/",1)[1])
             raise PermissionDenied("飞书接口未通过 "+operation+" 99991672 bot_permission "+
-                                   endpoint.rsplit("/",1)[1]+detail)
+                                   endpoint.rsplit("/",1)[1]+detail,
+                                   endpoint.rsplit("/",1)[1],detail.strip() or None)
         raise Stop("飞书接口未通过 "+operation+" "+" ".join(dict.fromkeys(hints)))
     return out if dry else out["data"]
 

@@ -84,6 +84,10 @@ class MultiApp(unittest.TestCase):
         if cmd[1:]==["profile","list"]:
             return response([dict(name="inactive",appId="other",effective=False),
                              dict(name="active",appId=self.app,effective=True)])
+        if cmd[1:]==["auth","status","--json"]:
+            implicit=getattr(self,"default_app",self.app)
+            return response(dict(appId=implicit,brand="feishu",identities=dict(
+                user=dict(openId=getattr(self,"default_uid","ou_"+implicit)))))
         if cli_path._profile:
             self.assertEqual(cmd[1:3],["--profile","active"])
             cmd=cmd[2:]

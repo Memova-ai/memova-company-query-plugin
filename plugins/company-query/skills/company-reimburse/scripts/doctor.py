@@ -12,7 +12,7 @@ import compat
 SCOPES=("approval:approval:read","approval:instance:read","approval:instance:write")
 import company_policy
 from company_policy import POLICY
-FILES=("scripts/company_policy.py","scripts/discover.py","scripts/dedup.py","scripts/attachments.py","scripts/readback.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
+FILES=("scripts/console_step.py","scripts/permissions.py","references/permissions.md","scripts/company_policy.py","scripts/discover.py","scripts/dedup.py","scripts/attachments.py","scripts/readback.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
        "scripts/approval_api.py","scripts/history.py","references/submit.md",
        "references/check.md","references/evidence.md","references/setup.md")
 class Issue(Exception):

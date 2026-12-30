@@ -130,7 +130,7 @@ class MultiApp(unittest.TestCase):
         self.routes.append(self.app)
         return ok(preview_nodes=[dict(node_id="fixed")])
 
-    def preview(self):
+    def preview(self,*extra):
         out=io.StringIO()
         with redirect_stdout(out):
             provision.provision(from_feishu=True)
@@ -141,8 +141,8 @@ class MultiApp(unittest.TestCase):
         for module in (form,history):
             self.use(patch.object(module,"CODE",cfg["approval_code"]))
         job=self.home/self.app
-        job.mkdir(mode=0o700)
-        with patch.object(sys,"argv",["workflow.py","preview","--job",str(job)]), \
+        job.mkdir(mode=0o700,exist_ok=True)
+        with patch.object(sys,"argv",["workflow.py","preview","--job",str(job),*extra]), \
              patch.object(sys,"stdin",io.StringIO(json.dumps(self.m))), redirect_stdout(io.StringIO()) as result:
             w.main()
         return json.loads(result.getvalue())

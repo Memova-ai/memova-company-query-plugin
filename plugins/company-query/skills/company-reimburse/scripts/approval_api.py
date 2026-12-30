@@ -14,6 +14,10 @@ import hashlib
 class Stop(Exception):
     pass
 
+class PermissionDenied(Stop):
+    """Explicit Feishu rejection before an upload or preview was accepted."""
+
+
 def require(condition,message):
     if not condition:
         raise Stop(message)
@@ -41,6 +45,16 @@ def call(*args, data=None, dry=False, cwd=None, timeout=45):
         hints=re.findall(r'approval:[a-z_.:]+|\b[0-9]{5,9}\b',err)
         operation={"/open-apis/approval/v4/files/upload":"应用身份上传审批附件",
                    "/open-apis/approval/v4/instances/preview":"应用身份预览审批流程"}.get(args[2],str(args[2]))
+        error=out.get("error") or {}
+        codes={str(d["code"]) for d in (out,error) if isinstance(d,dict) and d.get("code")}
+        endpoint=args[2]
+        if (not dry and args[:2]==("api","POST") and args[3:5]==("--as","bot") and
+                endpoint in ("/open-apis/approval/v4/files/upload","/open-apis/approval/v4/instances/preview")
+                and codes=={"99991672"} and not out.get("data")):
+            scopes=set(re.findall(r"(?<![a-z_:])approval:[a-z_.:]+",err))
+            detail=" approval:approval:readonly" if "approval:approval:readonly" in scopes else ""
+            raise PermissionDenied("飞书接口未通过 "+operation+" 99991672 bot_permission "+
+                                   endpoint.rsplit("/",1)[1]+detail)
         raise Stop("飞书接口未通过 "+operation+" "+" ".join(dict.fromkeys(hints)))
     return out if dry else out["data"]
 

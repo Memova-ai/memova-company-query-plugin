@@ -1,39 +1,18 @@
 """Resolve the company form from the user's authorized Feishu catalog. No uploads."""
-import base64
+import company_policy as policy
 import hashlib
-import json
 
 import approval_api as api
 import doctor
 import form
 
 
-def fingerprint(value):
-    return base64.urlsafe_b64encode(hashlib.sha256(value).digest())
-
-
-def encode(data):
-    return json.dumps(data,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
-
-
-def profile(app_hash,tenant_hash,code):
-    # Internal marker only. The legal entity still comes from each transaction.
-    return encode(dict(organization="verified-feishu-tenant",allowed_apps=[app_hash],
-                       tenant_sha256=tenant_hash,approval_code=code))
-
-
-APP_PIN = b"s4AiN3mIOzTSvwhB8dvB9dVzEjG57JMvUYIi-go4BXA="
-TENANT_PIN = b"W13XTT1ALbWzZyL9Irfz_6SsZiuDAmKCMe1SycGUBbI="
-PROFILE_PIN = b"sk1sOSbckQsZvipzx3IfqdWVGO90q1RC2ptVpOu64gc="
-
-
 def resolve():
     status=doctor.run("auth","status","--verify")
     if not status.get("appId"):
         raise api.Stop("app_config_required")
-    app_hash=hashlib.sha256(status["appId"].encode()).hexdigest()
-    if status.get("brand")!="feishu" or fingerprint(app_hash.encode())!=APP_PIN:
-        raise api.Stop("app_mismatch")
+    if status.get("brand")!="feishu":
+        raise api.Stop("brand_mismatch")
     identities=status.get("identities") or {}
     if (identities.get("bot") or {}).get("verified") is not True:
         raise api.Stop("app_unverified")
@@ -47,7 +26,7 @@ def resolve():
     if user["openId"]!=me["open_id"]:
         raise api.Stop("identity_mismatch")
     tenant_hash=hashlib.sha256(me["tenant_key"].encode()).hexdigest()
-    if fingerprint(tenant_hash.encode())!=TENANT_PIN:
+    if policy.fingerprint(tenant_hash.encode())!=policy.TENANT_PIN:
         raise api.Stop("tenant_mismatch")
     query=dict(keyword=form.NAME,locale="zh-CN",page_size=50)
     seen=set()
@@ -68,12 +47,15 @@ def resolve():
         query["page_token"]=token
     if len(codes)!=1:
         raise api.Stop("approval_missing_or_ambiguous")
-    result=profile(app_hash,tenant_hash,codes[0])
-    if fingerprint(result)!=PROFILE_PIN:
+    result=policy.profile(tenant_hash,codes[0])
+    if not policy.matches(tenant_hash,codes[0]):
         raise api.Stop("approval_mismatch")
     definition=api.call("approval","approvals","get","--as","user","--approval-code",codes[0])
     form.inspect(definition)
     now=api.identity()
     if any(me[k]!=now[k] for k in ("open_id","tenant_key")):
         raise api.Stop("identity_mismatch")
+    latest=doctor.run("auth","status","--verify")
+    if latest.get("appId")!=status["appId"] or latest.get("brand")!="feishu":
+        raise api.Stop("app_changed")
     return result

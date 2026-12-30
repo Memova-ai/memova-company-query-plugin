@@ -10,16 +10,16 @@ import form
 import compat
 
 SCOPES=("approval:approval:read","approval:instance:read","approval:instance:write")
-# Identifies the application used in the verified deployment, not a credential.
+import company_policy
 from company_policy import POLICY
-FILES=("scripts/discover.py","scripts/dedup.py","scripts/attachments.py","scripts/readback.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
+FILES=("scripts/company_policy.py","scripts/discover.py","scripts/dedup.py","scripts/attachments.py","scripts/readback.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
        "scripts/approval_api.py","scripts/history.py","references/submit.md",
        "references/check.md","references/evidence.md","references/setup.md")
 class Issue(Exception):
     pass
 
 def run(*args):
-    p=subprocess.run([cli_path.executable(),*args,"--json"],timeout=25,capture_output=True)
+    p=subprocess.run([*cli_path.command(),*args,"--json"],timeout=25,capture_output=True)
     try:
         obj=json.loads(p.stdout or p.stderr)
     except ValueError:
@@ -36,7 +36,9 @@ def run(*args):
         raise Issue("access")
     return obj
 
-def check(mode="apply",read=run,locate=cli_path.locate):
+def check(mode="apply",read=run,locate=None):
+    if locate is None:
+        locate=cli_path.locate
     if mode not in ("history","preview","apply"):
         raise ValueError
     report={"mode":mode,"issues":[],"verified":[],"untested":[]}
@@ -51,6 +53,7 @@ def check(mode="apply",read=run,locate=cli_path.locate):
     if not all((Path(__file__).resolve().parent.parent/name).is_file() for name in FILES):
         fail("skill_incomplete")
     if not POLICY: fail("company_policy_missing")
+    elif not company_policy.matches(POLICY["tenant_sha256"],form.CODE): fail("approval_mismatch")
     if not locate("lark-cli"):
         fail("cli_missing")
     if report["issues"]:
@@ -71,16 +74,20 @@ def check(mode="apply",read=run,locate=cli_path.locate):
         if not status.get("appId"):
             fail("app_missing")
             return report
-        if status.get("brand")!="feishu" or hashlib.sha256(status["appId"].encode()).hexdigest() not in POLICY["allowed_apps"]:
-            fail("app_mismatch")
+        if status.get("brand")!="feishu":
+            fail("brand_mismatch")
             return report
-        good("公司飞书应用匹配")
+        good("当前飞书应用已配置")
         identities=status["identities"]
         if mode!="history" and (identities.get("bot") or {}).get("verified") is not True:
             fail("app_unverified")
+            return report
         user=identities.get("user") or {}
         if user.get("verified") is not True:
             fail("login")
+            return report
+        if not cli_path.match(status):
+            fail("app_changed")
             return report
         good("本人登录有效")
         required=SCOPES[:2] if mode=="history" else SCOPES

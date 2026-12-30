@@ -29,7 +29,7 @@ codex plugin add "company-query@$market"
 codex plugin list --marketplace "$market" --json | python3 -c '
 import json,sys
 rows=json.load(sys.stdin)["installed"]
-if not any(r["pluginId"]=="company-query@memova-company-query-plugin" and r["enabled"] and r["version"]=="2.0.2" for r in rows):
+if not any(r["pluginId"]=="company-query@memova-company-query-plugin" and r["enabled"] and r["version"]=="2.0.3" for r in rows):
     sys.exit("未检测到预期正式版本，请检查安装结果。")
 '
 echo '请新开对话，选择「公司查询」。产品查询和飞书报销分别按需登录。'

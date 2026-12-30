@@ -1,4 +1,4 @@
-"""Simulated first use with the approved app, no employee credentials."""
+"""Simulated first use with different apps, no employee credentials."""
 import hashlib
 import sys
 from contextlib import ExitStack
@@ -20,10 +20,10 @@ class Discovery(unittest.TestCase):
         self.me=dict(open_id="ou_test",tenant_key="org")
         self.record=dict(approval_code="sample",approval_name=d.form.NAME,is_external=False)
         self.rows=dict(approvals=[self.record],has_more=False)
-        self.expected=d.profile(hashlib.sha256(b"test").hexdigest(),hashlib.sha256(b"org").hexdigest(),"sample")
-        for key,val in [("APP_PIN",b"test"),("TENANT_PIN",b"org"),("PROFILE_PIN",self.expected)]:
+        self.expected=d.policy.profile(hashlib.sha256(b"org").hexdigest(),"sample")
+        for key,val in [("TENANT_PIN",b"org"),("PROFILE_PIN",self.expected)]:
             raw=val if key=="PROFILE_PIN" else hashlib.sha256(val).hexdigest().encode()
-            stack.enter_context(patch.object(d,key,d.fingerprint(raw)))
+            stack.enter_context(patch.object(d.policy,key,d.policy.fingerprint(raw)))
         self.run=stack.enter_context(patch.object(d.doctor,"run",side_effect=self.auth))
         self.user=stack.enter_context(patch.object(d.api,"identity",return_value=self.me))
         self.call=stack.enter_context(patch.object(d.api,"call",side_effect=self.catalog))
@@ -49,10 +49,14 @@ class Discovery(unittest.TestCase):
         self.assertEqual(d.resolve(),self.expected)
         self.assertEqual(self.call.call_count,2)
         self.inspect.assert_called_once()
-    def test_no_login_for_wrong_application(self):
+    def test_same_company_another_app(self):
         self.status["appId"]="different"
-        self.refused("app_mismatch")
-        self.status["appId"]="test"
+        self.assertEqual(d.resolve(),self.expected)
+        self.assertNotIn(b"allowed_apps",self.expected)
+    def test_no_login_for_wrong_brand_or_invalid_bot(self):
+        self.status["brand"]="lark"
+        self.refused("brand_mismatch")
+        self.status["brand"]="feishu"
         self.status["identities"]["bot"]["verified"]=False
         self.refused("app_unverified")
         self.call.assert_not_called()

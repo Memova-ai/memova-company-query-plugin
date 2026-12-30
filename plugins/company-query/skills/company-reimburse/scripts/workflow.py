@@ -1,5 +1,6 @@
 """Check own history first, then preview and submit only after explicit confirmation."""
 import argparse
+import cli_path
 import tempfile
 import attachments
 import re
@@ -117,7 +118,7 @@ def prepare(m,user,definition,folder):
         attachments.local(path,sha)
     prior=history_state(rows)
     codes=[]
-    batch=digest([m,user["open_id"],user["tenant_key"],list(names.items()),prior])
+    batch=digest([cli_path.binding(),m,user["open_id"],user["tenant_key"],list(names.items()),prior])
     for i,(sha,(path,_)) in enumerate(files.items()):
         same_user(user)
         marker=folder/(key+f".{i}.upload")
@@ -154,8 +155,8 @@ def prepare(m,user,definition,folder):
             "需检查审批或抄送节点")
     require(all(preflight.digest(p)==h for h,(p,_) in files.items()),"预览前凭证已变化")
     created=time.time()
-    stamp=digest([m,request,list(names.items()),user["tenant_key"],"verified-files-v2",prior,created,digest(nodes)])
-    exclusive(receipt,dict(base=base,stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
+    stamp=digest([cli_path.binding(),m,request,list(names.items()),user["tenant_key"],"verified-files-v2",prior,created,digest(nodes)])
+    exclusive(receipt,dict(app=cli_path.binding(),base=base,stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
     return dict(stage="仅预览，未提交",substitute_details=[line for line,item in zip(lines,m["items"]) if any(f["role"]=="substitute" for f in item["files"])],nodes=len(nodes),attachments=len(files),
                 cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,verified_names=list(names.values()))
 
@@ -173,10 +174,12 @@ def build_claim(m,user,definition,folder,confirmation,resuming=False):
     path=folder/(key+".json")
     require(path.is_file() and not path.is_symlink(),"无有效预览，请先查单")
     receipt=json.loads(path.read_text())
+    legacy=resuming and "app" not in receipt
+    require(legacy or ("app" in receipt and receipt["app"]==cli_path.binding()),"应用已变更，原预览不可复用")
     require(len(files)==len(receipt["codes"]),"附件不符")
     body=api.payload(definition,user["open_id"],m["category"],m["reason"],lines,receipt["codes"])
     request=api.simulate(body,user["open_id"],key)
-    stamp=digest([m,request,list(names.items()),user["tenant_key"],"verified-files-v2",
+    stamp=digest(([] if legacy else [cli_path.binding()])+[m,request,list(names.items()),user["tenant_key"],"verified-files-v2",
                   receipt["history"],receipt["created"],receipt["nodes"]])
     require(stamp==receipt["stamp"] and (resuming or confirmation==stamp),"预览、材料或身份已变更")
     if not resuming:
@@ -276,6 +279,7 @@ def main():
     m=json.load(sys.stdin)
     # A direct invocation must not bypass the same first-run identity checks.
     import doctor
+    cli_path.bind()
     readiness=doctor.check({"check":"history","preview":"preview"}.get(args.action,"apply"))
     require(not readiness["issues"],"预检未通过 "+",".join(readiness["issues"]))
     user=api.identity()

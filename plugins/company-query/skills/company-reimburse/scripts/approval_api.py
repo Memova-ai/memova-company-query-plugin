@@ -22,7 +22,9 @@ def encode(value):
     return json.dumps(value,ensure_ascii=False,separators=(",",":"),allow_nan=False)
 
 def call(*args, data=None, dry=False, cwd=None, timeout=45):
-    cmd=[cli_path.executable(),*args,"--json"]
+    if not dry and (args[:2]==("api","POST") or args[:3]==("approval","instances","create")):
+        require(cli_path.current(),"app_changed，飞书应用或本人身份变化，停止")
+    cmd=[*cli_path.command(),*args,"--json"]
     if data is not None:
         cmd.extend(["--data","-"])
     if dry:
@@ -37,12 +39,15 @@ def call(*args, data=None, dry=False, cwd=None, timeout=45):
     if result.returncode or out.get("ok") is False or out.get("error"):
         err=encode(out.get("error",out))
         hints=re.findall(r'approval:[a-z_.:]+|\b[0-9]{5,9}\b',err)
-        raise Stop("飞书接口未通过 "+str(args[2])+" "+" ".join(dict.fromkeys(hints)))
+        operation={"/open-apis/approval/v4/files/upload":"应用身份上传审批附件",
+                   "/open-apis/approval/v4/instances/preview":"应用身份预览审批流程"}.get(args[2],str(args[2]))
+        raise Stop("飞书接口未通过 "+operation+" "+" ".join(dict.fromkeys(hints)))
     return out if dry else out["data"]
 
 def identity():
     user=call("api","GET","/open-apis/authen/v1/user_info","--as","user")
     require(user["open_id"].startswith("ou_") and user["tenant_key"] and user["name"],"本人身份未核实")
+    require(cli_path.bound_to(user["open_id"]),"identity_mismatch")
     return user
 
 def upload(path):

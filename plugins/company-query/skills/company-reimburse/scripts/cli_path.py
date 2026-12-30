@@ -36,3 +36,47 @@ def executable():
 if __name__=='__main__':
     if not locate():sys.exit('cli_missing')
     print(executable())
+
+# Bind this short-lived workflow process to the effective profile, without changing
+# the user's default. Revalidate it immediately before transmitting anything.
+_profile = None
+_app = None
+_user = None
+
+def command():
+    return [executable()] + (["--profile",_profile] if _profile else [])
+
+def bind():
+    import json
+    global _profile, _app, _user
+    rows=json.loads(subprocess.run([executable(),"profile","list"],capture_output=True,
+                                    timeout=20,check=True).stdout)
+    effective=[r for r in rows if r.get("effective") is True]
+    if len(effective)!=1 or not effective[0].get("name") or not effective[0].get("appId"):
+        raise ValueError("profile_unverified")
+    _profile,_app,_user=effective[0]["name"],effective[0]["appId"],None
+
+def match(status):
+    global _user
+    if _profile is None:
+        return True
+    uid=((status.get("identities") or {}).get("user") or {}).get("openId")
+    if not uid or status.get("appId")!=_app or status.get("brand")!="feishu":
+        return False
+    if _user is None:
+        _user=uid
+    return _user==uid
+
+def bound_to(uid):
+    return _profile is None or (_user and _user==uid)
+
+def binding():
+    import hashlib
+    return hashlib.sha256(_app.encode()).hexdigest() if _app else None
+
+def current():
+    import json
+    if not _profile or not _user:
+        return False
+    status=subprocess.run([*command(),"auth","status","--json"],capture_output=True,timeout=20,check=True)
+    return match(json.loads(status.stdout))

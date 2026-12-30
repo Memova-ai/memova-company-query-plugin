@@ -11,7 +11,7 @@ from form import CODE, NAME
 
 def page(token):
     if not CODE: raise ValueError("公司配置未就绪")
-    cmd=[cli_path.executable(),"approval","instances","initiated","--as","user","--definition-code",CODE,
+    cmd=[*cli_path.command(),"approval","instances","initiated","--as","user","--definition-code",CODE,
          "--page-size","50","--json"]
     if token:
         cmd.extend(["--page-token",token])

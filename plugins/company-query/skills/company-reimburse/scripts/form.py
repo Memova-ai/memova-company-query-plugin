@@ -13,7 +13,7 @@ DETAIL = {"报销内容":"input","费用发生日期":"date","报销金额":"amo
 
 def read():
     if not CODE: raise ValueError("公司配置未就绪")
-    cmd = [cli_path.executable(),"approval","approvals","get","--as","user","--approval-code",CODE,"--json"]
+    cmd = [*cli_path.command(),"approval","approvals","get","--as","user","--approval-code",CODE,"--json"]
     result = subprocess.run(cmd, capture_output=True, timeout=25, check=True)
     return json.loads(result.stdout)["data"]
 

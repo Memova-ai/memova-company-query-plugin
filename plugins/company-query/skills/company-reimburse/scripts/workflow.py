@@ -1,5 +1,6 @@
 """Check own history first, then preview and submit only after explicit confirmation."""
 import argparse
+import cli_path
 import tempfile
 import attachments
 import re
@@ -26,23 +27,29 @@ def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,
                           separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
-def validate(m,user):
+def validate(m,user,*,resuming=False):
     require(m["organization"]==ORG and m["employee"]==user["name"] and
             m["employee"].strip() and m["entity"].strip(),"请核对组织、本人和费用主体")
     require(m["items"] and m["category"].strip() and m["reason"].strip(),"缺少明细、类别或事由")
     lines,files,refs,primary=[],{},set(),set()
     indices={}
+    tickets={}
+    payment_rows=set()
     for index,item in enumerate(m["items"]):
         if item["actor"]==item["claimant"]=="self":
             item=dict(item,actor=user["open_id"],claimant=user["open_id"],
                       history=[dict(x,owner=user["open_id"]) if x["owner"]=="self" else x
                                for x in item["history"]])
         require(item["actor"]==item["claimant"]==user["open_id"],"仅限已登录本人")
-        summary=preflight.inspect(item)
+        summary=preflight.inspect(item,entity=m["entity"],employer=m.get("employer"),resuming=resuming)
         if summary["stage"]=="已提交":
             raise dedup.Submitted("这笔报销已提交，"+summary["status"]+"。")
         require(summary["stage"]=="可准备草稿","查重未通过")
-        lines.append(dict(date=item["expense_date"],cny=summary["cny"],content=item["content"]))
+        content=item["content"]
+        require(isinstance(content,str) and content.strip(),"缺少真实报销内容")
+        if "actual_cny" in summary:
+            content+=f'【替票另附，原票缺失原因为{item["missing_invoice_reason"]}。实际支出{summary["actual_cny"]}元，替票分配{summary["cover_cny"]}元，本次申请{summary["cny"]}元】'
+        lines.append(dict(date=item["expense_date"],cny=summary["cny"],content=content))
         for k in item["references"]:
             ref=preflight.norm(k)
             require(ref not in refs,"批次内重复交易")
@@ -52,12 +59,33 @@ def validate(m,user):
             sha=preflight.digest(path)
             role=f["role"]
             indices.setdefault(sha,[]).append(index)
+            if role=="substitute":
+                ref=preflight.norm(f["invoice_ref"])
+                face=preflight.money(f["face_cny"])
+                original,amount,previous=tickets.get(ref,(sha,face,Decimal(0)))
+                allocated=previous+preflight.substitute_amount(f)
+                require(original==sha and amount==face and allocated<=face,"替票重复或累计分配超过票面")
+                tickets[ref]=(sha,face,allocated)
+            if role=="paid" and f.get("payment_row") is not None:
+                row=f["payment_row"]
+                require(type(row) is int and row>0 and (sha,row) not in payment_rows
+                        and f.get("row_verified") is True,"请核对付款截图内各笔交易")
+                payment_rows.add((sha,row))
             if sha in files:
-                require(role==files[sha][1]=="usage","批次内重复凭证")
+                require(role==files[sha][1],"同一凭证不可跨类别使用")
+                if role=="paid":
+                    require(len([1 for h,_ in payment_rows if h==sha])==len(indices[sha]),
+                            "同图多笔付款需核对不同交易行")
+                elif role=="substitute":
+                    require(len([1 for h,_,_ in tickets.values() if h==sha])==1,
+                            "同一替票编号不一致")
+                else:
+                    require(role=="usage","批次内重复凭证")
                 continue
             files[sha]=(path,role)
-            if role!="usage":
+            if role in ("invoice","paid"):
                 primary.add(sha)
+    require(not set(tickets) & refs,"替票与原交易标识重复")
     key=dedup.base_key(user,primary)
     names={h:attachments.label(user["name"],m["category"],lines,indices[h],role,i,path.suffix)
            for i,(h,(path,role)) in enumerate(files.items(),1)}
@@ -90,7 +118,7 @@ def prepare(m,user,definition,folder):
         attachments.local(path,sha)
     prior=history_state(rows)
     codes=[]
-    batch=digest([m,user["open_id"],user["tenant_key"],list(names.items()),prior])
+    batch=digest([cli_path.binding(),m,user["open_id"],user["tenant_key"],list(names.items()),prior])
     for i,(sha,(path,_)) in enumerate(files.items()):
         same_user(user)
         marker=folder/(key+f".{i}.upload")
@@ -127,13 +155,13 @@ def prepare(m,user,definition,folder):
             "需检查审批或抄送节点")
     require(all(preflight.digest(p)==h for h,(p,_) in files.items()),"预览前凭证已变化")
     created=time.time()
-    stamp=digest([m,request,list(names.items()),user["tenant_key"],"verified-files-v2",prior,created,digest(nodes)])
-    exclusive(receipt,dict(base=base,stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
-    return dict(stage="仅预览，未提交",nodes=len(nodes),attachments=len(files),
+    stamp=digest([cli_path.binding(),m,request,list(names.items()),user["tenant_key"],"verified-files-v2",prior,created,digest(nodes)])
+    exclusive(receipt,dict(app=cli_path.binding(),base=base,stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
+    return dict(stage="仅预览，未提交",substitute_details=[line for line,item in zip(lines,m["items"]) if any(f["role"]=="substitute" for f in item["files"])],nodes=len(nodes),attachments=len(files),
                 cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,verified_names=list(names.values()))
 
 def build_claim(m,user,definition,folder,confirmation,resuming=False):
-    lines,files,base,names=validate(m,user)
+    lines,files,base,names=validate(m,user,resuming=resuming)
     key=base
     if resuming:
         # Resume must never allocate a fresh attempt, even after withdrawal.
@@ -146,10 +174,12 @@ def build_claim(m,user,definition,folder,confirmation,resuming=False):
     path=folder/(key+".json")
     require(path.is_file() and not path.is_symlink(),"无有效预览，请先查单")
     receipt=json.loads(path.read_text())
+    legacy=resuming and "app" not in receipt
+    require(legacy or ("app" in receipt and receipt["app"]==cli_path.binding()),"应用已变更，原预览不可复用")
     require(len(files)==len(receipt["codes"]),"附件不符")
     body=api.payload(definition,user["open_id"],m["category"],m["reason"],lines,receipt["codes"])
     request=api.simulate(body,user["open_id"],key)
-    stamp=digest([m,request,list(names.items()),user["tenant_key"],"verified-files-v2",
+    stamp=digest(([] if legacy else [cli_path.binding()])+[m,request,list(names.items()),user["tenant_key"],"verified-files-v2",
                   receipt["history"],receipt["created"],receipt["nodes"]])
     require(stamp==receipt["stamp"] and (resuming or confirmation==stamp),"预览、材料或身份已变更")
     if not resuming:
@@ -249,6 +279,7 @@ def main():
     m=json.load(sys.stdin)
     # A direct invocation must not bypass the same first-run identity checks.
     import doctor
+    cli_path.bind()
     readiness=doctor.check({"check":"history","preview":"preview"}.get(args.action,"apply"))
     require(not readiness["issues"],"预检未通过 "+",".join(readiness["issues"]))
     user=api.identity()
@@ -274,7 +305,7 @@ if __name__=="__main__":
         main()
     except dedup.Submitted as e:
         print(api.encode(dict(stage="已提交",message=str(e))))
-    except Stop as e:
+    except (Stop,preflight.EntityError) as e:
         sys.exit(str(e))
     except (KeyError,TypeError,ValueError,AttributeError,OSError,InvalidOperation,subprocess.SubprocessError):
         sys.exit("请求或校验未完成。检查材料、目录、登录、权限及字段。如已尝试提交，仅查单。")

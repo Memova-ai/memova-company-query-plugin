@@ -113,15 +113,25 @@ def candidate(row,items):
 
 def check(m,user,parent):
     items=m["items"]
-    primary={preflight.digest(f["path"]):i for i,item in enumerate(items,1)
-             for f in item.get("files",[]) if f["role"] in ("invoice","paid")}
+    primary={}
+    for i,item in enumerate(items,1):
+        for f in item.get("files",[]):
+            if f["role"] in ("invoice","paid"):
+                primary.setdefault(preflight.digest(f["path"]),[]).append(i)
     require(primary,"需有发票或付款凭证才能按附件查重")
+    substitutes={preflight.digest(f["path"]) for item in items for f in item.get("files",[])
+                 if f["role"]=="substitute"}
+    clues=items+[dict(expense_date=f.get("invoice_date"),amount=f.get("face_cny"))
+                 for item in items for f in item.get("files",[])
+                 if f["role"]=="substitute" and (f.get("invoice_date") or f.get("face_cny"))]
+    shared_match=False
+    conflict=False
     base=base_key(user,primary)
     key=retry_key(parent,base,user)
     rows=records()
     # Dates and amounts only narrow the search. Never decide on them or usage alone.
     for code,row in rows.items():
-        if preflight.state(row["instance_status"]) in preflight.CLOSED or not candidate(row,items):
+        if preflight.state(row["instance_status"]) in preflight.CLOSED or not candidate(row,clues):
             continue
         data=detail(code,user)
         if preflight.state(data["status"]) in preflight.CLOSED:
@@ -133,8 +143,15 @@ def check(m,user,parent):
         require(links,"相似审批缺少可核对的附件，请先核对原单")
         for entry in links:
             link=entry["url"] if isinstance(entry,dict) else entry
-            index=primary.get(attachments.download(link,history_only=True)[1])
+            sha=attachments.download(link,history_only=True)[1]
+            conflict |= sha in substitutes
+            index=primary.get(sha)
             if index:
-                subject=f"第 {index} 笔报销" if len(items)>1 else "这笔报销"
+                if len(index)>1:
+                    shared_match=True
+                    continue
+                subject=f"第 {index[0]} 笔报销" if len(items)>1 else "这笔报销"
                 decision(data["status"],data.get("serial_number") or code,subject)
+    require(not shared_match,"共用付款记录与历史附件相同，先逐笔核实原交易")
+    require(not conflict,"这张替票已用于其他审批或状态待核实，暂停使用该票")
     return base,key,rows

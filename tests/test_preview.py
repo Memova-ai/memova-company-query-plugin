@@ -25,6 +25,15 @@ class PreviewBoundary(unittest.TestCase):
         self.assertEqual(plugin['name'],'company-query-preview')
         self.assertIn(plugin['version'],(ROOT/'setup.sh').read_text())
 
+    def test_installation_guide_is_packaged_and_selectable(self):
+        meta = json.loads((PLUGIN/".codex-plugin/plugin.json").read_text())
+        guide = meta["onboardingSkill"]
+        self.assertEqual(guide, meta["extensions"]["com.openai"]["onboardingSkill"])
+        self.assertEqual((PLUGIN/guide).resolve(), SKILLS/"company-query-setup/SKILL.md")
+        self.assertIn("install_setup.py finish", (PLUGIN/guide).read_text())
+        self.assertIn("install_setup.py", (ROOT/"setup.sh").read_text())
+        self.assertIn(guide[2:], (ROOT/"setup.sh").read_text())
+
     def test_check_no_external_tools(self):
         with patch.object(subprocess,'run',side_effect=AssertionError):
             result=doctor.check(locate=lambda _:None)

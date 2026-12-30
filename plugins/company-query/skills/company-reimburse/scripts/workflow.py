@@ -13,6 +13,7 @@ import time
 import dedup
 import doctor
 import permissions
+import install_setup
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 import approval_api as api
@@ -313,7 +314,8 @@ def main():
     if args.action=="check":
         _,_,rows=dedup.check(m,user,folder.parent)
         same_user(user)
-        print(api.encode(dict(stage="未命中相同发票或付款文件，继续核对交易标识",checked=len(rows))))
+        print(api.encode(dict(stage="未命中相同发票或付款文件，继续核对交易标识",checked=len(rows),
+                              setup_checked=install_setup.prepared(user["open_id"],POLICY))))
         return
     definition=form.read()
     form.inspect(definition)

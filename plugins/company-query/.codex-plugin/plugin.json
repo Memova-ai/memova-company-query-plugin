@@ -1,6 +1,6 @@
 {
   "name": "company-query-preview",
-  "version": "2.0.5-beta.2",
+  "version": "2.0.5-beta.4",
   "description": "Memova 产品查询、制度查询与本人飞书报销。",
   "author": {
     "name": "Memova",
@@ -17,12 +17,13 @@
     "release",
     "mcp"
   ],
+  "onboardingSkill": "./skills/company-query-setup/SKILL.md",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "公司查询 2.0 测试版",
     "shortDescription": "查询产品与制度，办理本人飞书报销",
-    "longDescription": "产品查询使用个人公司登录并记录产品问答。制度按来源权限查询。本人报销先查重，回验附件后在对话预览，收到本人确认才提交。首次办理需公司配置和本人飞书授权。未接通 SharePoint 个人检索。",
+    "longDescription": "产品查询使用个人公司登录并记录产品问答。制度按来源权限查询。本人报销先查重，回验附件后在对话预览，收到本人确认才提交。安装后可提前准备飞书权限。未接通 SharePoint 个人检索。",
     "developerName": "Memova",
     "category": "Productivity",
     "websiteURL": "https://memova.ai",
@@ -35,5 +36,10 @@
     "brandColorDark": "#A6BCFF",
     "composerIcon": "./assets/composer.svg",
     "logo": "./assets/logo.svg"
+  },
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/company-query-setup/SKILL.md"
+    }
   }
 }

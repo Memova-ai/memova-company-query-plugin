@@ -1,6 +1,6 @@
 # 公司查询 2.0 测试版
 
-本分支为 `preview-v2`，版本为 `2.0.5-beta.4`。正式版继续从 [main](https://github.com/Memova-ai/memova-company-query-plugin/tree/main) 安装。两个版本有各自的市场标识和插件名称。
+本分支为 `preview-v2`，版本为 `2.0.5-beta.5`。正式版继续从 [main](https://github.com/Memova-ai/memova-company-query-plugin/tree/main) 安装。两个版本有各自的市场标识和插件名称。
 
 ## 把这句话发给 Codex
 
@@ -8,7 +8,9 @@
 
 安装脚本会调用已安装插件的报销检查。请 Codex 按脚本给出的 skills/company-query-setup/SKILL.md 在本轮继续完成设置。如果从插件界面安装，安装后运行「设置」或说「帮我准备报销环境」。仅运行 codex plugin add 不保证启动设置。只需知识查询时使用 `bash setup.sh --plugin-only`。准备报销不需要票据。
 
-在新对话中输入 @ 并选「公司查询 2.0 测试版」。同一笔单据只在一个入口办理。
+新对话或原报销对话都可选「公司查询 2.0 测试版」。原对话可继续使用仍能读取的本人原件。先查重，已提交的不重办。
+
+报销全程走飞书后台接口。无需打开网页或桌面审批表单。只有本人登录和应用权限设置可能需要交互。后台受阻时保留原单，恢复后继续核对。提交后核对单号及附件，验单待核时不重复提交。
 
 | 对话示例 | 行为 |
 | --- | --- |

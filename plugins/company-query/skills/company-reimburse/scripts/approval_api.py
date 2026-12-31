@@ -48,7 +48,31 @@ def scope_hint(out, operation):
     return next((" "+x for x in BOT_SCOPES[operation] if x in scopes),"")
 
 
+def backend_route(args, dry):
+    """Restrict this adapter to the exact CLI operations used by this skill."""
+    if args[:3] == ("approval", "instances", "create"):
+        return args[3:] == (("--as", "user") if dry else ("--as", "user", "--yes"))
+    if args[:5] == ("api", "POST", "/open-apis/approval/v4/files/upload", "--as", "bot"):
+        return (len(args) == 7 and args[5] == "--file"
+                and re.fullmatch(r"file=\./[^/\\\x00-\x1f]+", args[6]) is not None)
+    if dry:
+        return False
+    if args in (
+        ("api", "GET", "/open-apis/authen/v1/user_info", "--as", "user"),
+        ("api", "POST", "/open-apis/approval/v4/instances/preview", "--as", "bot",
+         "--params", encode({"user_id_type":"open_id"})),
+        ("approval", "approvals", "search", "--as", "user"),
+    ):
+        return True
+    if (len(args) == 7 and args[:6] == ("approval", "approvals", "get", "--as", "user", "--approval-code")
+            or len(args) == 9 and args[:6] == ("approval", "instances", "get", "--as", "user", "--instance-code")
+            and args[7:] == ("--user-id-type", "open_id")):
+        return re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args[6]) is not None
+    return False
+
+
 def call(*args, data=None, dry=False, cwd=None, timeout=45):
+    require(backend_route(args, dry), "非报销后台操作，已停止，禁止切换到审批表单")
     if not dry and (args[:2]==("api","POST") or args[:3]==("approval","instances","create")):
         require(cli_path.current(),"app_changed，飞书应用或本人身份变化，停止")
     cmd=[*cli_path.command(),*args,"--json"]

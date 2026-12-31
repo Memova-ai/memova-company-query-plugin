@@ -25,6 +25,8 @@ from approval_api import require, Stop
 
 from company_policy import POLICY
 ORG=POLICY.get("organization")
+# Receipt protocol, independent of release numbers. Older attempts remain readable.
+BACKEND_PREVIEW="backend-only-v1"
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,
@@ -177,9 +179,9 @@ def prepare(m,user,definition,folder,*,after_permission=False):
             "需检查审批或抄送节点")
     require(all(preflight.digest(p)==h for h,(p,_) in files.items()),"预览前凭证已变化")
     created=time.time()
-    stamp=digest([cli_path.binding(),m,request,list(names.items()),user["tenant_key"],"verified-files-v2",prior,created,digest(nodes)])
-    exclusive(receipt,dict(app=cli_path.binding(),base=base,stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
-    return dict(stage="仅预览，未提交",substitute_details=[line for line,item in zip(lines,m["items"]) if any(f["role"]=="substitute" for f in item["files"])],nodes=len(nodes),attachments=len(files),
+    stamp=digest([cli_path.binding(),m,request,list(names.items()),user["tenant_key"],BACKEND_PREVIEW,prior,created,digest(nodes)])
+    exclusive(receipt,dict(protocol=BACKEND_PREVIEW,app=cli_path.binding(),base=base,stamp=stamp,codes=codes,created=created,nodes=digest(nodes),history=prior))
+    return dict(stage="仅预览，未提交",source="preview",channel="feishu_api",substitute_details=[line for line,item in zip(lines,m["items"]) if any(f["role"]=="substitute" for f in item["files"])],nodes=len(nodes),attachments=len(files),
                 cny=str(sum(Decimal(line["cny"]) for line in lines)),receipt=key,confirmation=stamp,verified_names=list(names.values()))
 
 def build_claim(m,user,definition,folder,confirmation,resuming=False):
@@ -196,12 +198,15 @@ def build_claim(m,user,definition,folder,confirmation,resuming=False):
     path=folder/(key+".json")
     require(path.is_file() and not path.is_symlink(),"无有效预览，请先查单")
     receipt=json.loads(path.read_text())
+    protocol=receipt.get("protocol","verified-files-v2")
+    require(protocol==BACKEND_PREVIEW or (resuming and protocol=="verified-files-v2"),
+            "旧预览仅供验单，先查原单，确认未提交后重新预览并确认")
     legacy=resuming and "app" not in receipt
     require(legacy or ("app" in receipt and receipt["app"]==cli_path.binding()),"应用已变更，原预览不可复用")
     require(len(files)==len(receipt["codes"]),"附件不符")
     body=api.payload(definition,user["open_id"],m["category"],m["reason"],lines,receipt["codes"])
     request=api.simulate(body,user["open_id"],key)
-    stamp=digest(([] if legacy else [cli_path.binding()])+[m,request,list(names.items()),user["tenant_key"],"verified-files-v2",
+    stamp=digest(([] if legacy else [cli_path.binding()])+[m,request,list(names.items()),user["tenant_key"],protocol,
                   receipt["history"],receipt["created"],receipt["nodes"]])
     require(stamp==receipt["stamp"] and (resuming or confirmation==stamp),"预览、材料或身份已变更")
     if not resuming:
@@ -217,12 +222,14 @@ def same_user(user):
     now=api.identity()
     require(all(now[k]==user[k] for k in ("open_id","tenant_key","name")),"账号已变更，停止")
 
-def finish(folder,claim,instance):
+def finish(claim,instance,*,source,channel):
+    result=dict(source=source,channel=channel,instance=instance)
     try:
         require(readback.check_instance(claim,instance) is True,"待核单")
     except Exception:
-        return dict(stage="已有单号，验单待核实，禁止重提",instance=instance,pending=True)
-    return dict(stage="已发起并核对飞书单据，审批结果以飞书为准",instance=instance,
+        return dict(result,stage="已有单号，验单待核实，禁止重提",verified=False,pending=True)
+    stage="已发起并核对飞书单据，审批结果以飞书为准" if source=="created" else "已核对原单，本次未重新提交"
+    return dict(result,stage=stage,verified=True,
                 attachments=len(claim["files"]))
 
 def reserve(folder,key,stamp):
@@ -260,10 +267,11 @@ def submit_confirmed(m,user,definition,folder,confirmation):
     except Exception:
         raise Stop("未得到明确提交结果，保留尝试记录，先查本人已发起，禁止重提") from None
     try:
-        exclusive(folder/(key+".instance"),dict(instance=instance))
+        exclusive(folder/(key+".instance"),dict(instance=instance,channel="feishu_api"))
     except Exception:
-        return dict(stage="已发起，单号记录失败，按单号续办，禁止重提",instance=instance,pending=True)
-    return finish(folder,claim,instance)
+        return dict(stage="已发起，单号记录失败，按单号续办，禁止重提",instance=instance,pending=True,
+                    source="created",channel="feishu_api",verified=False)
+    return finish(claim,instance,source="created",channel="feishu_api")
 
 def resume(m,user,definition,folder,instance=None):
     claim,_,_=build_claim(m,user,definition,folder,None,True)
@@ -273,15 +281,20 @@ def resume(m,user,definition,folder,instance=None):
             json.loads(attempt.read_text())["stamp"]==claim["confirmation"],"无本单尝试记录，仅可查单")
     path=folder/(key+".instance")
     same_user(user)
+    # A matching history entry alone cannot establish how the claim was filed.
+    channel="unknown"
     if path.exists():
-        known=json.loads(path.read_text())["instance"]
+        saved=dedup.read(path)
+        known=saved["instance"]
+        if saved.get("channel")=="feishu_api":
+            channel="feishu_api"
         require(not instance or instance==known,"单号与本单不符")
         instance=known
     else:
         require(instance,"先从本人已发起记录找回单号，禁止重提")
         require(readback.check_instance(claim,instance) is True,"找回的单号未通过核验")
         exclusive(path,dict(instance=instance))
-    return finish(folder,claim,instance)
+    return finish(claim,instance,source="resume",channel=channel)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -345,7 +358,7 @@ if __name__=="__main__":
     try:
         main()
     except dedup.Submitted as e:
-        print(api.encode(dict(stage="已提交",message=str(e))))
+        print(api.encode(dict(stage="已提交",message=str(e),source="history",channel="unknown")))
     except api.PermissionDenied as e:
         if hasattr(e,"plan"):
             print(api.encode(dict(stage="权限受阻，未提交",permission_plan=e.plan)))

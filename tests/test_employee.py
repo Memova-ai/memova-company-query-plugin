@@ -123,7 +123,51 @@ class Pilot(unittest.TestCase):
         self.assertRaises(api.Stop,self.send)
         self.assertRaises(api.Stop,self.resume)
         self.assertRaises(api.Stop,self.resume,"wrong")
-        self.assertEqual(self.resume("synthetic")["instance"],"synthetic")
+        recovered = self.resume("synthetic")
+        self.assertEqual(recovered["instance"],"synthetic")
+        for result in (recovered, self.resume()):
+            self.assertEqual((result["source"],result["channel"],result["verified"]),
+                             ("resume","unknown",True))
+        self.assertEqual(self.live,1)
+
+    def test_old_conversation_receipt_never_claims_backend_creation(self):
+        self.send()
+        path = self.job/(self.preview["receipt"]+".instance")
+        path.write_text(json.dumps(dict(instance="synthetic")))
+        result = self.resume()
+        self.assertEqual((result["source"],result["channel"],result["verified"]),
+                         ("resume","unknown",True))
+        self.assertEqual(self.live,1)
+
+    def test_readback_failure_cannot_be_reported_as_verified(self):
+        self.fault="file"
+        result=self.send()
+        self.assertEqual((result["source"],result["pending"],result["verified"]),
+                         ("created",True,False))
+        self.fault=""
+        result=self.resume()
+        self.assertEqual((result["source"], result["verified"]), ("resume", True))
+        self.assertEqual(self.live,1)
+
+    def test_pre_upgrade_confirmation_cannot_create_but_original_attempt_can_resume(self):
+        older=self.tmp/"prior"
+        older.mkdir()
+        with patch.object(w,"BACKEND_PREVIEW","verified-files-v2"):
+            self.preview=w.prepare(self.m,self.identity,self.defn,older)
+        self.job=older
+        previous=older/(self.preview["receipt"]+".json")
+        raw=json.loads(previous.read_text())
+        del raw["protocol"]
+        previous.write_text(json.dumps(raw))
+        with self.assertRaisesRegex(api.Stop,"旧预览"):
+            self.send()
+        self.assertEqual(self.live,0)
+        # Simulate a pre-upgrade attempt with an existing instance. Only read it.
+        with patch.object(w,"BACKEND_PREVIEW","verified-files-v2"):
+            self.send()
+        (older/(self.preview["receipt"]+".instance")).write_text(json.dumps(dict(instance="synthetic")))
+        recovered=self.resume()
+        self.assertEqual((recovered["channel"], recovered["verified"]),("unknown", True))
         self.assertEqual(self.live,1)
 
     def test_mismatched_details(self):

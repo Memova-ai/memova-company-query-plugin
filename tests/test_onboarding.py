@@ -316,7 +316,9 @@ class Console(existing.Employee, unittest.TestCase):
         commands = []
         operator = "ou_" + self.app
         def isolated(cmd, **kw):
-            self.assertEqual(cmd[0], "offline")
+            if (cmd[0] != "offline" or "login" in cmd or "open" in cmd
+                    or any(x.startswith(("http:", "https:", "feishu:")) for x in cmd)):
+                self.no_ui()
             if "--yes" in cmd:
                 self.assertTrue(confirmed)
                 self.assertEqual(cmd[-9:], ["approval", "instances", "create", "--as",
@@ -386,6 +388,7 @@ class Console(existing.Employee, unittest.TestCase):
         self.use(patch.object(onboard, "decision", side_effect=AssertionError("repeated setup")))
         self.use(patch.object(provision, "provision", side_effect=AssertionError("repeated setup")))
         result = run("preview")
+        self.assertEqual((result["source"], result["channel"]), ("preview", "feishu_api"))
         self.assertEqual(result["nodes"], 1)
         self.assertEqual(result["attachments"], 3)
         self.assertEqual(commands, [])
@@ -394,7 +397,13 @@ class Console(existing.Employee, unittest.TestCase):
         self.assertEqual(commands, [])
         confirmed = True
         submitted = run("submit-confirmed", "--confirmation", result["confirmation"])
+        self.assertEqual((submitted["source"], submitted["channel"], submitted["verified"]),
+                         ("created", "feishu_api", True))
         self.assertEqual(submitted["instance"], "TEST-ONLY")
+        resumed = run("resume")
+        self.assertEqual((resumed["source"], resumed["channel"], resumed["verified"]),
+                         ("resume", "feishu_api", True))
+        self.assertEqual(resumed["instance"], submitted["instance"])
         self.assertEqual(submitted["attachments"], 3)
         self.assertEqual(len(self.store), 3)
         with self.assertRaises(approval_api.Stop):

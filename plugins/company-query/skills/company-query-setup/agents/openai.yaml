@@ -1,4 +1,4 @@
 interface:
   display_name: "公司查询设置"
   short_description: "安装后准备本人飞书报销环境，无需上传票据"
-  default_prompt: "用 $company-query-setup 准备我的飞书报销环境，不上传票据，不提交报销。"
+  default_prompt: "用公司查询 2.0 测试版的 $company-query-setup 准备我的飞书报销环境，不上传票据，不提交报销。"

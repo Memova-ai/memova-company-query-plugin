@@ -31,7 +31,7 @@ legacy_app 为 listed 只代表当前应用在旧配置允许名单中，not_lis
 
 ## 按缺项给出下一步
 
-- skill_incomplete 或新版入口缺失。仅在公司已发布含“员工报销”的插件时，提示更新该插件并在新会话重新检查。尚未开放时直接提示使用飞书“审批 → 报销申请”。不要安装旧市场版或覆盖已有配置。
+- skill_incomplete 或新版入口缺失。保留原单并停止办理。核对所选插件来源和版本，恢复后从原单查重步骤继续。禁止回退到网页或桌面审批表单。不要安装旧市场版或覆盖已有配置。
 - runtime、cli_missing。纯检查只报告缺项，说明可能是现有版本不兼容。实际办理或配置时按首次准备自动补齐 CLI。如果没有支持的 Python、下载工具、可用网络或设备管理策略不允许安装，给管理员列出具体原因。不要让员工执行终端命令。
 - app_config_required、app_missing、brand_mismatch、app_unverified、auth_unavailable。先检查网络和公司飞书配置，无法验证时保留当前配置。管理员核实公司应用及能否以应用身份访问审批上传和流程预览。允许员工使用各自配置的飞书应用。品牌必须为 feishu。不能让员工自行新建应用或领用共享密钥。应用配置和用户登录同时缺失时先处理应用。
 - login、user_scope。先执行[权限代办](permissions.md)，能代办的直接准备。只查历史需要 approval:approval:read、approval:instance:read，办理及预览还需 approval:instance:write（用于创建请求模拟和本人确认后的提交）。已确认当前应用可用且本次所需应用身份有效后，使用 `lark-cli auth login --scope "approval:approval:read approval:instance:read approval:instance:write" --no-wait --json`（按任务删去不需要的范围）。仅向本人展示官方登录链接，不在日志或聊天中输出设备码或原始响应；按本机 CLI 帮助在本地安全完成登录。应用未开放时先按权限代办流程处理。不能反复让员工登录。

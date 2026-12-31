@@ -5,6 +5,8 @@ description: 公司查询测试版安装后的员工报销设置。仅在用户�
 
 # 安装时准备员工报销
 
+仅在确需本人授权或核实应用权限时按指引使用官方登录或开发者页面。禁止打开网页、桌面审批表单。若用户同时要求续办，设置就绪后单独转到[同版员工报销](../company-reimburse/SKILL.md)，先查重。安装、授权、旧对话里的确认均不代表同意提交新单。
+
 只处理当前员工的飞书环境。区分「插件已安装」和「报销基础检查通过」。只安装插件、只查环境、仅更新已有插件、纯知识查询时不主动改配置、授权或申请。用户只查环境时按[只读检查](../company-reimburse/references/setup.md)执行。产品查询不依赖本设置。
 
 1. 切到本插件的 `skills/company-reimburse`，先用 `python3 -B scripts/compat.py --workspace 当前项目绝对路径` 核对旧版入口，不覆盖任何旧版。安装脚本已执行 begin 时直接复用本轮结果，否则执行 `python3 -B scripts/install_setup.py begin`，复用或校验安装固定版本飞书 CLI。全程不用报销附件，不进报销表单，不上传、不提交报销，不接触 Microsoft 登录和知识查询。

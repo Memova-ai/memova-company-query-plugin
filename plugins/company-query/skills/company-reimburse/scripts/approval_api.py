@@ -10,12 +10,17 @@ from pathlib import Path
 import form
 import attachments
 import hashlib
+from permissions import BOT_SCOPES
 
 class Stop(Exception):
     pass
 
 class PermissionDenied(Stop):
-    """Explicit Feishu rejection before an upload or preview was accepted."""
+    """Only raised for an explicit denial, never for a transport failure."""
+    def __init__(self,message,operation,scope):
+        super().__init__(message)
+        self.operation=operation
+        self.scope=scope
 
 
 def require(condition,message):
@@ -25,7 +30,49 @@ def require(condition,message):
 def encode(value):
     return json.dumps(value,ensure_ascii=False,separators=(",",":"),allow_nan=False)
 
+def scope_hint(out, operation):
+    """Use exact API scope names. Never select broad approval rights or follow links."""
+    error=out.get("error") or {}
+    if not isinstance(error,dict):
+        error={}
+    violations=error.get("permission_violations") or out.get("permission_violations")
+    if isinstance(violations,list) and violations:
+        scopes={v["subject"] for v in violations if isinstance(v,dict)
+                and isinstance(v.get("subject"),str)
+                and v.get("type","action_scope_required")=="action_scope_required"}
+    else:
+        # Some CLI versions expose only a text message. Ignore hints, URLs and logs.
+        messages=[d.get(k) for d in (out,error) for k in ("message","msg")]
+        scopes={name for msg in messages if isinstance(msg,str)
+                for name in re.findall(r"(?<![a-zA-Z0-9_:./?=&-])approval:[a-z_.:]+(?![a-zA-Z0-9_:./?=&-])",msg)}
+    return next((" "+x for x in BOT_SCOPES[operation] if x in scopes),"")
+
+
+def backend_route(args, dry):
+    """Restrict this adapter to the exact CLI operations used by this skill."""
+    if args[:3] == ("approval", "instances", "create"):
+        return args[3:] == (("--as", "user") if dry else ("--as", "user", "--yes"))
+    if args[:5] == ("api", "POST", "/open-apis/approval/v4/files/upload", "--as", "bot"):
+        return (len(args) == 7 and args[5] == "--file"
+                and re.fullmatch(r"file=\./[^/\\\x00-\x1f]+", args[6]) is not None)
+    if dry:
+        return False
+    if args in (
+        ("api", "GET", "/open-apis/authen/v1/user_info", "--as", "user"),
+        ("api", "POST", "/open-apis/approval/v4/instances/preview", "--as", "bot",
+         "--params", encode({"user_id_type":"open_id"})),
+        ("approval", "approvals", "search", "--as", "user"),
+    ):
+        return True
+    if (len(args) == 7 and args[:6] == ("approval", "approvals", "get", "--as", "user", "--approval-code")
+            or len(args) == 9 and args[:6] == ("approval", "instances", "get", "--as", "user", "--instance-code")
+            and args[7:] == ("--user-id-type", "open_id")):
+        return re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args[6]) is not None
+    return False
+
+
 def call(*args, data=None, dry=False, cwd=None, timeout=45):
+    require(backend_route(args, dry), "非报销后台操作，已停止，禁止切换到审批表单")
     if not dry and (args[:2]==("api","POST") or args[:3]==("approval","instances","create")):
         require(cli_path.current(),"app_changed，飞书应用或本人身份变化，停止")
     cmd=[*cli_path.command(),*args,"--json"]
@@ -40,7 +87,9 @@ def call(*args, data=None, dry=False, cwd=None, timeout=45):
         out=json.loads(raw[raw.index("{"):])
     except ValueError:
         raise Stop("CLI 未返回可核实的响应") from None
-    if result.returncode or out.get("ok") is False or out.get("error"):
+    require(isinstance(out,dict),"CLI 未返回可核实的响应")
+    if (result.returncode or out.get("ok") is False or out.get("error")
+            or out.get("code") not in (None,0,"0")):
         err=encode(out.get("error",out))
         hints=re.findall(r'approval:[a-z_.:]+|\b[0-9]{5,9}\b',err)
         operation={"/open-apis/approval/v4/files/upload":"应用身份上传审批附件",
@@ -50,11 +99,13 @@ def call(*args, data=None, dry=False, cwd=None, timeout=45):
         endpoint=args[2]
         if (not dry and args[:2]==("api","POST") and args[3:5]==("--as","bot") and
                 endpoint in ("/open-apis/approval/v4/files/upload","/open-apis/approval/v4/instances/preview")
-                and codes=={"99991672"} and not out.get("data")):
-            scopes=set(re.findall(r"(?<![a-z_:])approval:[a-z_.:]+",err))
-            detail=" approval:approval:readonly" if "approval:approval:readonly" in scopes else ""
+                and codes=={"99991672"} and out.get("ok") is not True
+                and out.get("data") in (None,{})
+                and isinstance(error,dict) and error.get("data") in (None,{})):
+            detail=scope_hint(out,endpoint.rsplit("/",1)[1])
             raise PermissionDenied("飞书接口未通过 "+operation+" 99991672 bot_permission "+
-                                   endpoint.rsplit("/",1)[1]+detail)
+                                   endpoint.rsplit("/",1)[1]+detail,
+                                   endpoint.rsplit("/",1)[1],detail.strip() or None)
         raise Stop("飞书接口未通过 "+operation+" "+" ".join(dict.fromkeys(hints)))
     return out if dry else out["data"]
 

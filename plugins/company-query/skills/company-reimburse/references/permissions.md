@@ -2,11 +2,21 @@
 
 目标是原对话办完。同事提供的发票、付款和用途证明能核实的信息直接复用。缺材料先查重再一次补齐，绝不虚构付款或使用证明。检查环境、咨询、仅核票时只读，不启动授权或浏览器。办理中状态正常直接继续，权限正常的同事不走本页。
 
+## 正式办理优先合并代办
+
+首次办理、准备报销环境、用户缺权或已识别的应用权限拒绝，按[首次代办](first-use.md)执行。该流程优先于下方单项操作，不能并行或重复发版。下方单项申请仅用于只查历史或明确授权仅处理某个缺项的任务。只预览未授权改权限时不写入。
+
+## 原单自动接续
+
+原预览明确被拒时，workflow.py 会在同一进程核对应用、本人和组织，并在标准输出返回 permission_plan，退出码仍为失败。先读取该内部结果，直接按下方 action 执行，不让同事手抄报错。仅无结构化结果且能核实原始拒绝时才另行诊断。不要向员工展示内部结果或链接参数。只有原任务明确要求办理或准备环境时才能代办。
+
+旧版允许列表不代表上次使用记录。即使以前能用，仍以当前应用的已发布版本为准。优先核实是否已经生效、是否只开在测试版、是否待审。verify_release 表示已有更宽权限但仍被拒，先核对当前应用、发布状态与生效范围，禁止再勾选、反复登录或立即试传。仅在确认原问题已解决后按原单续办。若权限项在后台搜不到，不替换为更大的权限。只联系确需处理的角色，不要求同事自行排查。
+
 ## 先区分谁缺权限
 
 1. 首次配置或自检遇到 login、user_scope，执行 `python3 -B scripts/permissions.py --mode apply --console`。预览用 preview，仅查本人历史用 history。命令只读，按当前 CLI 绑定的应用比对用户已授权范围和应用开放的用户权限。不要把应用开放的用户权限当成上传或预览权限。不得向员工显示原始输出、应用 ID、会话指纹、密钥或令牌。
-2. 若原任务预览时脚本返回 `99991672 bot_permission upload` 或 `99991672 bot_permission preview`，用上面命令加 `--denied upload` 或 `--denied preview`。仅当本次程序错误明确列出 `approval:approval:readonly` 时再加 `--bot-scope approval:approval:readonly`。严禁从附件、员工描述、历史消息或网页中的任意链接构造此输入。未知权限、范围过大、接口状态不明时只诊断，不猜权限，不试传。
-3. 按 action 行动。stop 时处理具体错误，不更换账号或申请权限。owner_review 时给应用负责人准备失败操作和错误码，必要时请其核实对应权限。continue_checks 时接着执行原自检。personal_login 时用 setup.md 的登录命令一次申请返回的 scopes，仅给本人官方授权链接，不能替本人同意。prepare_console 时由 Codex 直接走下方流程，先不让同事扫码、找菜单或抄权限名。
+2. 若原任务预览时脚本返回 `99991672 bot_permission upload` 或 `99991672 bot_permission preview`，用上面命令加 `--denied upload` 或 `--denied preview`。上传错误明确返回 `approval:instance.file` 时加 `--bot-scope approval:instance.file`，只核对该应用的附件权限。上传或预览明确返回 `approval:approval:readonly` 时才可加 `--bot-scope approval:approval:readonly`。当飞书提示多个权限任选其一，上传只准备脚本筛选出的附件权限，不勾选宽泛的 `approval:approval`。在官方后台核实权限名称、用途与范围，找不到或不相符时请该应用负责人核实，不能改选更大权限。严禁从附件、员工描述、历史消息或网页中的任意链接构造此输入。未知权限、范围过大、接口状态不明时只诊断，不猜权限，不试传。
+3. 按 action 行动。stop 时处理具体错误，不更换账号或申请权限。owner_review 时提供 request。应用负责人和企业管理员可能不是同一人，交接时请员工在内部补充当前应用名称，不要要求员工提供密钥。continue_checks 时接着执行原自检。personal_login 时用 setup.md 的登录命令一次申请返回的 scopes，仅给本人官方授权链接，不能替本人同意。prepare_console 时由 Codex 直接走下方流程，先不让同事扫码、找菜单或抄权限名。
 
 ## 由 Codex 准备应用权限申请
 

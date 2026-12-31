@@ -12,7 +12,7 @@ import compat
 SCOPES=("approval:approval:read","approval:instance:read","approval:instance:write")
 import company_policy
 from company_policy import POLICY
-FILES=("scripts/console_step.py","scripts/permissions.py","references/permissions.md","scripts/company_policy.py","scripts/discover.py","scripts/dedup.py","scripts/attachments.py","scripts/readback.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
+FILES=("scripts/install_setup.py","references/first-use.md","scripts/onboard.py","scripts/console_step.py","scripts/permissions.py","references/permissions.md","scripts/company_policy.py","scripts/discover.py","scripts/dedup.py","scripts/attachments.py","scripts/readback.py","scripts/cli_path.py","scripts/install_cli.py","scripts/cli-sha256.txt","scripts/provision.py","scripts/compat.py","scripts/form.py","scripts/workflow.py","scripts/verify.py","scripts/preflight.py",
        "scripts/approval_api.py","scripts/history.py","references/submit.md",
        "references/check.md","references/evidence.md","references/setup.md")
 class Issue(Exception):
@@ -36,7 +36,9 @@ def run(*args):
         raise Issue("access")
     return obj
 
-def check(mode="apply",read=run,locate=None):
+def check(mode="apply",read=run,locate=None,*,fresh=False):
+    policy=company_policy.read() if fresh else POLICY
+    code=policy.get("approval_code") if fresh else form.CODE
     if locate is None:
         locate=cli_path.locate
     if mode not in ("history","preview","apply"):
@@ -52,8 +54,8 @@ def check(mode="apply",read=run,locate=None):
         fail("runtime")
     if not all((Path(__file__).resolve().parent.parent/name).is_file() for name in FILES):
         fail("skill_incomplete")
-    if not POLICY: fail("company_policy_missing")
-    elif not company_policy.matches(POLICY["tenant_sha256"],form.CODE): fail("approval_mismatch")
+    if not policy: fail("company_policy_missing")
+    elif not company_policy.matches(policy["tenant_sha256"],code): fail("approval_mismatch")
     if not locate("lark-cli"):
         fail("cli_missing")
     if report["issues"]:
@@ -102,18 +104,18 @@ def check(mode="apply",read=run,locate=None):
         if not me.get("open_id") or me["open_id"]!=user.get("openId") or not me.get("tenant_key") or not me.get("name"):
             fail("identity_mismatch")
             return report
-        if hashlib.sha256(me["tenant_key"].encode()).hexdigest()!=POLICY["tenant_sha256"]:
+        if hashlib.sha256(me["tenant_key"].encode()).hexdigest()!=policy["tenant_sha256"]:
             fail("tenant_mismatch")
             return report
         good("飞书 CLI 与飞书本人身份一致")
-        definition=read("approval","approvals","get","--as","user","--approval-code",form.CODE)["data"]
+        definition=read("approval","approvals","get","--as","user","--approval-code",code)["data"]
         try:
             form.inspect(definition)
         except (TypeError,ValueError,KeyError,AttributeError):
             fail("schema")
             return report
         good("报销申请与单人收款人")
-        data=read("approval","instances","initiated","--as","user","--definition-code",form.CODE,"--page-size","1")["data"]
+        data=read("approval","instances","initiated","--as","user","--definition-code",code,"--page-size","1")["data"]
         if not isinstance(data.get("instances"),list) or not isinstance(data.get("has_more"),bool):
             fail("history")
         else:
@@ -131,7 +133,16 @@ if __name__=="__main__":
     parser.add_argument("--workspace",type=Path,default=Path.cwd())
     args=parser.parse_args()
     inventory=compat.inventory(args.workspace)
-    report=check(args.mode)
+    try:
+        if POLICY and cli_path.locate():
+            cli_path.bind()
+        report=check(args.mode)
+        if cli_path.binding() and not report["issues"]:
+            report["legacy_app"]=company_policy.read(app_hint=cli_path.binding()) or "unknown"
+    except cli_path.ProfileMismatch as exc:
+        report=dict(mode=args.mode,issues=[str(exc)],verified=[],untested=[])
+    except (ValueError,KeyError,AttributeError,TypeError,OSError,subprocess.SubprocessError):
+        report=dict(mode=args.mode,issues=["profile_unverified"],verified=[],untested=[])
     report["compatibility"]=inventory
     print(json.dumps(report,ensure_ascii=False))
     sys.exit(2 if report["issues"] else 0)

@@ -8,7 +8,7 @@ FEISHU_PIN = b'4Ur9gxLdVTWhaPSUwlO4IM632jd2Ub5BPpM4-6OA34A='
 
 LEGACY_PROFILE_PIN = b"sk1sOSbckQsZvipzx3IfqdWVGO90q1RC2ptVpOu64gc="
 
-def provision(managed=False,from_feishu=False):
+def provision(managed=False,from_feishu=False,history_only=False):
     home=Path(os.environ.get("CODEX_HOME",Path.home()/".codex")).expanduser()
     path=home/"company-reimburse.json"
     if not home.is_absolute() or not home.is_dir() or home.is_symlink():
@@ -23,7 +23,7 @@ def provision(managed=False,from_feishu=False):
             return
         sys.exit("保留已有配置，请管理员核对。")
     if from_feishu:
-        raw=discover.resolve()
+        raw=discover.resolve(history_only=history_only)
     elif managed:
         source=Path.home()/".config"/"memova"/"company-reimburse.json"
         if not source.is_file() or source.is_symlink() or source.stat().st_size>8192:
@@ -54,8 +54,10 @@ if __name__=="__main__":
     group=parser.add_mutually_exclusive_group()
     group.add_argument("--managed",action="store_true")
     group.add_argument("--from-feishu",action="store_true")
+    parser.add_argument("--history-only",action="store_true")
     args=parser.parse_args()
-    try:provision(args.managed,args.from_feishu)
+    if args.history_only and not args.from_feishu:parser.error("--history-only requires --from-feishu")
+    try:provision(args.managed,args.from_feishu,args.history_only)
     except (discover.api.Stop,discover.doctor.Issue) as exc:
         sys.exit(str(exc))
     except (OSError,KeyError,TypeError,ValueError,AttributeError,subprocess.SubprocessError):

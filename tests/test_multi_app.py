@@ -29,6 +29,16 @@ class MultiApp(unittest.TestCase):
         stack=ExitStack()
         self.addCleanup(stack.close)
         self.use=stack.enter_context
+        import webbrowser
+        # Keep a record even when a workflow catches the guard exception.
+        forbidden = []
+        def no_ui(*a, **kw):
+            forbidden.append("unexpected UI or process launch")
+            raise AssertionError(forbidden[-1])
+        for obj, name in ((webbrowser, "open"), (os, "system"), (subprocess, "Popen")):
+            self.use(patch.object(obj, name, side_effect=no_ui))
+        self.addCleanup(self.assertEqual, forbidden, [])
+        self.no_ui = no_ui
         self.home=Path(self.use(tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)))
         self.use(patch.dict(os.environ,CODEX_HOME=str(self.home)))
         self.code=str(uuid.uuid4()).upper()
@@ -80,10 +90,16 @@ class MultiApp(unittest.TestCase):
             return subprocess.CompletedProcess(cmd,0,json.dumps(obj).encode(),b"")
         def ok(**data):
             return response(dict(data=data))
-        self.assertEqual(cmd[0],"offline")
+        if (cmd[0] != "offline" or "open" in cmd or "login" in cmd
+                or any(x.startswith(("http:", "https:", "feishu:")) for x in cmd)):
+            self.no_ui()
         if cmd[1:]==["profile","list"]:
             return response([dict(name="inactive",appId="other",effective=False),
                              dict(name="active",appId=self.app,effective=True)])
+        if cmd[1:]==["auth","status","--json"]:
+            implicit=getattr(self,"default_app",self.app)
+            return response(dict(appId=implicit,brand="feishu",identities=dict(
+                user=dict(openId=getattr(self,"default_uid","ou_"+implicit)))))
         if cli_path._profile:
             self.assertEqual(cmd[1:3],["--profile","active"])
             cmd=cmd[2:]

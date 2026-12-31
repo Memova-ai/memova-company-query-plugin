@@ -103,7 +103,7 @@ def inventory(workspace,home=None,codex=None,current=None):
                 if len(dirs)>1 and active is True: active=None
                 for skill in (version/"skills").glob("*"):
                     # Policy Q&A and product lookup mention expenses but do not process claims.
-                    if pid==NEW and skill.name in {"company-query","company-guides"}: continue
+                    if pid==NEW and skill.name in {"company-query","company-guides","company-query-setup"}: continue
                     if pid in (OLD,NEW) or KEYWORDS.search(pid) or KEYWORDS.search(skill.name) or skill.name in NAMES:
                         add(skill,"plugin",active,version.name)
         except OSError: incomplete.append("plugin")

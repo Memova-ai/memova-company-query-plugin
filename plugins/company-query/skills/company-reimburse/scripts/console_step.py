@@ -4,7 +4,7 @@ import sys
 from urllib.parse import urlsplit
 
 from doctor import SCOPES
-from permissions import BOT_READ
+from permissions import BOT_SCOPES
 
 
 def next_step(plan, page):
@@ -12,7 +12,10 @@ def next_step(plan, page):
         return "stop"
     identity=plan.get("identity")
     needed=plan.get("missing")
-    allowed={"tenant":(BOT_READ,), "user":SCOPES}.get(identity,())
+    allowed={"tenant":BOT_SCOPES.get(plan.get("operation"),()), "user":SCOPES}.get(identity,())
+    if identity=="tenant" and (plan.get("company_verified") is not True or
+                                not isinstance(needed,list) or len(needed)!=1):
+        return "stop"
     if not needed or not isinstance(needed,list) or any(x not in allowed for x in needed):
         return "stop"
     target=urlsplit(plan["target"])
@@ -33,6 +36,10 @@ def next_step(plan, page):
     chosen=page.get("selected")
     if not isinstance(enabled,list) or not isinstance(chosen,list):
         return "stop"
+    # A denial despite existing coverage needs a version / identity check.
+    # Do not ask for a second grant, even if a narrower option exists.
+    if identity=="tenant" and "approval:approval" in enabled:
+        return "verify_release" if not chosen else "stop"
     left=set(needed)-set(enabled)
     if not set(chosen)<=left:
         return "stop"

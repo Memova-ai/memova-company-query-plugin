@@ -7,7 +7,7 @@ import doctor
 import form
 
 
-def resolve():
+def resolve(*, history_only=False):
     status=doctor.run("auth","status","--verify")
     if not status.get("appId"):
         raise api.Stop("app_config_required")
@@ -19,8 +19,9 @@ def resolve():
     user=identities.get("user") or {}
     if user.get("verified") is not True or not user.get("openId"):
         raise api.Stop("login")
-    scope=doctor.run("auth","check","--scope"," ".join(doctor.SCOPES))
-    if scope.get("ok") is not True or not set(doctor.SCOPES).issubset(scope.get("granted") or []):
+    required=doctor.SCOPES[:2] if history_only else doctor.SCOPES
+    scope=doctor.run("auth","check","--scope"," ".join(required))
+    if scope.get("ok") is not True or not set(required).issubset(scope.get("granted") or []):
         raise api.Stop("user_scope")
     me=api.identity()
     if user["openId"]!=me["open_id"]:

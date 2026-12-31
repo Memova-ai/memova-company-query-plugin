@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Upgrade only this marketplace. Do not change existing OAuth storage or logins.
 set -euo pipefail
+case "${1:-}" in
+  ""|--prepare|--plugin-only) ;;
+  *) echo "Usage: bash setup.sh [--prepare|--plugin-only]" >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then exit 2; fi
 market=memova-company-query-plugin
 repo=Memova-ai/memova-company-query-plugin
 command -v codex >/dev/null || { echo '请先安装 Codex 命令行组件。'; exit 1; }
@@ -29,7 +34,20 @@ codex plugin add "company-query@$market"
 codex plugin list --marketplace "$market" --json | python3 -c '
 import json,sys
 rows=json.load(sys.stdin)["installed"]
-if not any(r["pluginId"]=="company-query@memova-company-query-plugin" and r["enabled"] and r["version"]=="2.0.4" for r in rows):
+if not any(r["pluginId"]=="company-query@memova-company-query-plugin" and r["enabled"] and r["version"]=="2.0.5" for r in rows):
     sys.exit("未检测到预期正式版本，请检查安装结果。")
 '
-echo '请新开对话，选择「公司查询」。产品查询和飞书报销分别按需登录。'
+echo '公司查询正式版已安装，保留其他插件。'
+if [[ "${1:-}" == --plugin-only ]]; then
+  echo '本次只安装插件，未检查报销准备状态。'
+  exit 0
+fi
+pkg="${CODEX_HOME:-$HOME/.codex}/plugins/cache/$market/company-query/2.0.5"
+guide="$pkg/skills/company-query-setup/SKILL.md"
+starter="$pkg/skills/company-reimburse/scripts/install_setup.py"
+if [[ ! -f "$guide" || ! -f "$starter" ]]; then
+  echo '未找到已安装的报销设置入口，报销尚未准备完成。' >&2
+  exit 2
+fi
+echo "由 Codex 继续执行已安装的设置指引 $guide"
+python3 -B "$starter" begin

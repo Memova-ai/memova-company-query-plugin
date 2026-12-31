@@ -25,6 +25,42 @@ class PreviewBoundary(unittest.TestCase):
         self.assertEqual(plugin['name'],'company-query')
         self.assertIn(plugin['version'],(ROOT/'setup.sh').read_text())
 
+    def test_installation_guide_is_packaged_and_selectable(self):
+        meta = json.loads((PLUGIN/".codex-plugin/plugin.json").read_text())
+        guide = meta["onboardingSkill"]
+        self.assertEqual(guide, meta["extensions"]["com.openai"]["onboardingSkill"])
+        self.assertEqual((PLUGIN/guide).resolve(), SKILLS/"company-query-setup/SKILL.md")
+        self.assertIn("install_setup.py finish", (PLUGIN/guide).read_text())
+        self.assertIn("install_setup.py", (ROOT/"setup.sh").read_text())
+        self.assertIn(guide[2:], (ROOT/"setup.sh").read_text())
+
+    def test_no_approval_ui_fallback_in_setup_or_continuation(self):
+        skill = SKILLS/"company-reimburse"
+        instructions = (skill/"SKILL.md").read_text()
+        self.assertIn("全程后台", instructions)
+        self.assertIn("原对话续办", instructions)
+        for name in ("company-query-setup", "company-reimburse"):
+            prompt = (SKILLS/name/"agents/openai.yaml").read_text().split("default_prompt:")[-1]
+            self.assertIn("公司查询正式版", prompt)
+        self.assertIn("禁止打开网页、桌面审批表单", (SKILLS/"company-query-setup/SKILL.md").read_text())
+        self.assertNotIn("审批 → 报销申请", (skill/"references/setup.md").read_text())
+
+    def test_ui_or_unapproved_routes_fail_before_cli(self):
+        with patch.object(subprocess,"run") as runner:
+            for cmd in [
+                ("open","-a","Feishu"),
+                ("auth","login"),
+                ("api","GET","https://www.feishu.cn/approval","--as","user"),
+                ("api","POST","/open-apis/approval/v4/instances/initiate","--as","user"),
+                ("api","POST","/open-apis/approval/v4/files/upload","--as","user","--file","file=./a.pdf"),
+                ("approval","instances","create","--as","bot","--yes"),
+                ("approval","instances","create","--as","user"),
+                ("approval","instances","create","--as","user","--yes","--open"),
+            ]:
+                with self.subTest(cmd=cmd), self.assertRaisesRegex(approval_api.Stop,"非报销后台"):
+                    approval_api.call(*cmd)
+            runner.assert_not_called()
+
     def test_check_no_external_tools(self):
         with patch.object(subprocess,'run',side_effect=AssertionError):
             result=doctor.check(locate=lambda _:None)
@@ -73,3 +109,19 @@ class PreviewBoundary(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+class IconAssets(unittest.TestCase):
+    def test_stable_marketplace_icons(self):
+        from xml.etree import ElementTree as ET
+        ui=json.loads((PLUGIN/'.codex-plugin/plugin.json').read_text())['interface']
+        self.assertNotEqual(ui['composerIcon'],ui['logo'])
+        for field in ('logo','composerIcon'):
+            asset=(PLUGIN/ui[field]).resolve()
+            self.assertEqual(asset.parent,PLUGIN/'assets')
+            self.assertLess(asset.stat().st_size,5*1024*1024)
+            root=ET.parse(asset).getroot()
+            self.assertEqual(root.get('viewBox'),'0 0 1024 1024')
+            for node in root.iter():
+                self.assertIn(node.tag.split('}')[-1],{'svg','title','defs','linearGradient',
+                              'stop','g','rect','path','circle'})
+                self.assertFalse(any('href' in k or k.startswith('on') for k in node.attrib))
